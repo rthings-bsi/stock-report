@@ -4,6 +4,10 @@ import path from 'path';
 import { hasPermission, isAuthContext, requireAuth } from '@/lib/auth-server';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
+  getNormalizedSnapshotFromSupabase,
+  getNormalizedSnapshotsListFromSupabase,
+} from '@/lib/supabaseNormalized';
+import {
   detectAvailableWeeks,
   computeWeeklyNCAnalysis,
   computeWeeklyProductivity,
@@ -37,6 +41,7 @@ import { MB51Dataset } from '@/types/productivity';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+export const maxDuration = 60;
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const PRODUCTIVITY_JSON_PATH = path.join(DATA_DIR, 'mb51_productivity.json');
@@ -163,22 +168,35 @@ export async function GET(request: Request) {
 
     if (snapshotRows.length === 0 && isSupabaseConfigured && supabase) {
       try {
-        const { data: supaRows } = await supabase
-          .from('warehouse_snapshots')
-          .select(`
-            snapshot_key, last_updated,
-            pipe_capacities, fast_slow_data, coil_strip_data,
-            nc_warehouse_data, nc_items,
-            loo_st_data, loo_lt_data,
-            unfifo_data, unfifo_coil_data, unfifo_pipe_data,
-            damaged_packaging_data, incoming_packaging_data,
-            nc_progress_data
-          `)
-          .like('snapshot_key', 'snap_%')
-          .order('snapshot_key', { ascending: true });
-        if (supaRows) {
-          snapshotRows = supaRows;
-        }
+        const [{ data: supaRows }, normList] = await Promise.all([
+          supabase
+            .from('warehouse_snapshots')
+            .select(`
+              snapshot_key, last_updated,
+              pipe_capacities, fast_slow_data, coil_strip_data,
+              nc_warehouse_data, nc_items,
+              loo_st_data, loo_lt_data,
+              unfifo_data, unfifo_coil_data, unfifo_pipe_data,
+              damaged_packaging_data, incoming_packaging_data,
+              nc_progress_data
+            `)
+            .like('snapshot_key', 'snap_%')
+            .order('snapshot_key', { ascending: true }),
+          getNormalizedSnapshotsListFromSupabase(supabase).catch(() => []),
+        ]);
+        const byKey = new Map<string, (typeof snapshotRows)[number]>();
+        (supaRows || []).forEach((r) => byKey.set(r.snapshot_key, r));
+        (normList || []).forEach((n: { snapshot_key: string; last_updated?: string }) => {
+          if (!byKey.has(n.snapshot_key)) {
+            byKey.set(n.snapshot_key, {
+              snapshot_key: n.snapshot_key,
+              last_updated: n.last_updated || '',
+            });
+          }
+        });
+        snapshotRows = Array.from(byKey.values()).sort((a, b) =>
+          a.snapshot_key.localeCompare(b.snapshot_key)
+        );
       } catch (supaErr) {
         console.warn('Supabase read snapshots for weekly route failed:', supaErr);
       }
@@ -266,12 +284,54 @@ export async function GET(request: Request) {
     });
     const priorSnap = priorSnapshots.length > 0 ? priorSnapshots[priorSnapshots.length - 1] : null;
 
-    let firstSnap = weekSnapshots[0] || priorSnap || null;
-    let lastSnap = weekSnapshots.length > 0 ? weekSnapshots[weekSnapshots.length - 1] : (priorSnap || null);
+    let firstSnap: (typeof snapshotRows)[number] | null = weekSnapshots[0] || priorSnap || null;
+    let lastSnap: (typeof snapshotRows)[number] | null =
+      weekSnapshots.length > 0 ? weekSnapshots[weekSnapshots.length - 1] : (priorSnap || null);
 
     if (weekSnapshots.length === 1 && priorSnap) {
       firstSnap = priorSnap;
       lastSnap = weekSnapshots[0];
+    }
+
+    // Jika snapshot terpilih hanya tersedia di tabel ternormalisasi Supabase, hydrate langsung
+    const hydrateNormalizedIfEmpty = async (
+      snap: (typeof snapshotRows)[number] | null
+    ): Promise<(typeof snapshotRows)[number] | null> => {
+      if (!snap || snap.pipe_capacities !== undefined || !isSupabaseConfigured || !supabase) return snap;
+      try {
+        const norm = await getNormalizedSnapshotFromSupabase(supabase, snap.snapshot_key);
+        if (!norm) return snap;
+        return {
+          ...snap,
+          pipe_capacities: norm.pipeCapacities as any,
+          fast_slow_data: norm.fastSlowData as any,
+          coil_strip_data: norm.coilStripData as any,
+          nc_warehouse_data: norm.ncWarehouseData as any,
+          nc_items: norm.ncItems as any,
+          loo_st_data: norm.looSTData as any,
+          loo_lt_data: norm.looLTData as any,
+          unfifo_data: norm.unfifoData as any,
+          unfifo_coil_data: norm.unfifoCoilData as any,
+          unfifo_pipe_data: norm.unfifoPipeData as any,
+          damaged_packaging_data: norm.damagedPackagingData as any,
+          incoming_packaging_data: norm.incomingPackagingData as any,
+          nc_progress_data: norm.ncProgressData as any,
+        };
+      } catch {
+        return snap;
+      }
+    };
+
+    if (!db && isSupabaseConfigured && supabase) {
+      if (firstSnap && lastSnap && firstSnap.snapshot_key === lastSnap.snapshot_key) {
+        firstSnap = await hydrateNormalizedIfEmpty(firstSnap);
+        lastSnap = firstSnap;
+      } else {
+        [firstSnap, lastSnap] = await Promise.all([
+          hydrateNormalizedIfEmpty(firstSnap),
+          hydrateNormalizedIfEmpty(lastSnap),
+        ]);
+      }
     }
 
     // Ekstraksi data modul dari snapshot awal dan akhir

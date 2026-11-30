@@ -899,8 +899,8 @@ export default function ProductivityView({
         }),
       });
       const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || 'Gagal memproses file MB51');
+      if (!res.ok || !json.success || String(json?.persisted?.supabase || '').startsWith('error:')) {
+        throw new Error(json?.error || json?.persisted?.supabase || 'Gagal memproses file MB51');
       }
       setDataset(json.dataset);
       const dates: string[] =

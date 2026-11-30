@@ -1073,19 +1073,21 @@ export default function Home() {
 
       // Jika file Produktivitas MB51 baru diunggah, simpan ke endpoint /api/productivity
       if (hasProductivity && newState.productivityData) {
-        try {
-          await fetch('/api/productivity', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'save_dataset',
-              dataset: newState.productivityData,
-              targetDate: newState.targetDate,
-            }),
-          });
+        const prodRes = await fetch('/api/productivity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save_dataset',
+            dataset: newState.productivityData,
+            targetDate: newState.targetDate,
+          }),
+        });
+        const prodJson = await prodRes.json().catch(() => null);
+        if (!prodRes.ok || !prodJson?.success) {
+          const errText = prodJson?.error || `HTTP ${prodRes.status}`;
+          alert(`Data Gudang tersimpan, namun Produktivitas MB51 gagal disimpan ke server: ${errText}`);
+        } else {
           setProductivityRefreshKey((prev) => prev + 1);
-        } catch (prodErr) {
-          console.error('Failed to sync productivity data to server:', prodErr);
         }
       }
 

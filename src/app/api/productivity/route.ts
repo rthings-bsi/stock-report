@@ -16,6 +16,7 @@ const execFileAsync = promisify(execFile);
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+export const maxDuration = 60;
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const PRODUCTIVITY_JSON_PATH = path.join(DATA_DIR, 'mb51_productivity.json');
@@ -549,11 +550,25 @@ export async function POST(request: Request) {
           }
         }
 
+        if (supaErrorDetail) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Gagal menyimpan dataset produktivitas ke Supabase: ${supaErrorDetail}`,
+              persisted: {
+                supabase: `error: ${supaErrorDetail}`,
+                sqlite: db ? 'saved' : 'skipped',
+              },
+            },
+            { status: 500 }
+          );
+        }
+
         return NextResponse.json({
           success: true,
           dataset: finalDataset,
           persisted: {
-            supabase: isSupabaseConfigured ? (!supaErrorDetail ? 'saved' : `error: ${supaErrorDetail}`) : 'not_configured',
+            supabase: isSupabaseConfigured ? 'saved' : 'not_configured',
             sqlite: db ? 'saved' : 'skipped',
           },
         });
@@ -629,8 +644,12 @@ export async function POST(request: Request) {
         }
         const dataset = mergeProductivityDatasets(existingDataset, incomingParsed);
 
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.writeFileSync(PRODUCTIVITY_JSON_PATH, JSON.stringify(dataset, null, 2), 'utf-8');
+        try {
+          fs.mkdirSync(DATA_DIR, { recursive: true });
+          fs.writeFileSync(PRODUCTIVITY_JSON_PATH, JSON.stringify(dataset, null, 2), 'utf-8');
+        } catch (fsErr) {
+          console.warn('Filesystem write skipped (read-only/cloud):', fsErr);
+        }
         const headcount = loadHeadcountConfig();
 
         // Simpan ke SQLite
@@ -668,12 +687,23 @@ export async function POST(request: Request) {
           }
         }
 
+        if (supaErrorDetail) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Gagal menyimpan dataset produktivitas ke Supabase: ${supaErrorDetail}`,
+              persisted: { supabase: `error: ${supaErrorDetail}` },
+            },
+            { status: 500 }
+          );
+        }
+
         return NextResponse.json({
           success: true,
           dataset,
           headcount,
           persisted: {
-            supabase: isSupabaseConfigured ? (!supaErrorDetail ? 'saved' : `error: ${supaErrorDetail}`) : 'not_configured',
+            supabase: isSupabaseConfigured ? 'saved' : 'not_configured',
           },
         });
       } finally {
