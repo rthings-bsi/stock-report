@@ -402,12 +402,12 @@ export default function Home() {
   // Load specific snapshot key
   const loadSnapshotByKey = async (key: string) => {
     setIsLoadingSnapshot(true);
-    setSelectedSnapshotKey(key);
     try {
       const res = await fetch(`/api/warehouse?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
       const json = await res.json();
       if (json?.success && json?.data) {
         const d = json.data;
+        setSelectedSnapshotKey(d.snapshotKey || key);
         if (d.pipeCapacities?.length > 0) setPipeCapacities(d.pipeCapacities);
         else setPipeCapacities(initialPipeCapacityData);
 

@@ -267,49 +267,70 @@ export function normCodeStr(val: unknown): string {
   return s;
 }
 
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6,
+  jul: 7, aug: 8, agu: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12,
+};
+
+function fmtYmd(y: number, m: number, d: number): string {
+  if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 export function formatDate(val: unknown): string {
   if (!val) return '';
   if (val instanceof Date) {
     if (isNaN(val.getTime())) return '';
-    const y = val.getFullYear();
-    const m = String(val.getMonth() + 1).padStart(2, '0');
-    const d = String(val.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    // SheetJS cellDates:true terkena drift LMT -12s (23:59:48 hari sebelumnya di WIB) -> bulatkan ke menit terdekat.
+    const dt = new Date(Math.round(val.getTime() / 60000) * 60000);
+    return fmtYmd(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
   }
   if (typeof val === 'number') {
     // Excel serial date (e.g. 45627 = ~2024-12-01)
     if (val > 30000 && val < 60000) {
       const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
       if (!isNaN(dt.getTime())) {
-        const y = dt.getUTCFullYear();
-        const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
-        const d = String(dt.getUTCDate()).padStart(2, '0');
-        return `${y}-${m}-${d}`;
+        return fmtYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
       }
     }
   }
 
   const s = String(val).trim();
   if (!s || s.startsWith('#')) return '';
-  const s10 = s.slice(0, 10).trim();
-  if (s10.length === 10 && s10[4] === '-' && s10[7] === '-') {
-    return s10;
+
+  // YYYY-MM-DD (termasuk dengan jam ISO di belakangnya)
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (isoMatch) {
+    return fmtYmd(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10), parseInt(isoMatch[3], 10));
   }
 
-  // Coba parse format DD.MM.YYYY, DD/MM/YYYY, DD:MM:YYYY, YYYY/MM/DD
-  const m = s10.match(/^(\d{1,4})[./:-](\d{1,2})[./:-](\d{1,4})$/);
+  // Nama bulan teks: e.g. 25-Nov-2026, 25 Nov 26, 05-Mei-2026
+  const txtMatch = s.match(/^(\d{1,2})[\s./-]+([A-Za-z]+)[\s./-]+(\d{2,4})\b/);
+  if (txtMatch) {
+    const mon = MONTH_NAME_MAP[txtMatch[2].slice(0, 3).toLowerCase()];
+    if (mon) {
+      const yr = parseInt(txtMatch[3], 10);
+      return fmtYmd(yr < 100 ? 2000 + yr : yr, mon, parseInt(txtMatch[1], 10));
+    }
+  }
+
+  // Numerik: DD.MM.YYYY, DD/MM/YYYY, DD:MM:YYYY, YYYY/MM/DD, maupun tahun 2 digit (DD/MM/YY)
+  const sToken = s.split(/[\sT]+/)[0];
+  const m = sToken.match(/^(\d{1,4})([./:-])(\d{1,2})\2(\d{1,4})$/);
   if (m) {
-    let p1 = parseInt(m[1], 10);
-    let p2 = parseInt(m[2], 10);
-    let p3 = parseInt(m[3], 10);
+    const p1 = parseInt(m[1], 10);
+    const sep = m[2];
+    const p2 = parseInt(m[3], 10);
+    const p3 = parseInt(m[4], 10);
     if (p1 > 1000) {
-      // YYYY-MM-DD
-      return `${p1}-${String(p2).padStart(2, '0')}-${String(p3).padStart(2, '0')}`;
+      return fmtYmd(p1, p2, p3);
     }
-    if (p3 > 1000) {
-      // DD-MM-YYYY
-      return `${p3}-${String(p2).padStart(2, '0')}-${String(p1).padStart(2, '0')}`;
+    const y = p3 < 100 ? 2000 + p3 : p3;
+    // Jika format MM/DD/YYYY (mis. p2 > 12 dengan pemisah '/') tukar bulan & tanggal
+    if (sep === '/' && p1 <= 12 && p2 > 12) {
+      return fmtYmd(y, p1, p2);
     }
+    return fmtYmd(y, p2, p1);
   }
 
   return '';

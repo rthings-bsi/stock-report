@@ -414,7 +414,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         try {
           const [rows, matrix] = await Promise.all([
             canUploadProgressNC ? readExcelFile(mb51File).catch(() => []) : Promise.resolve([]),
-            canUploadProductivity ? readExcelFileRawMatrix(mb51File).catch(() => []) : Promise.resolve([]),
+            canUploadProductivity ? readExcelFileRawMatrix(mb51File, 'mb51').catch(() => []) : Promise.resolve([]),
           ]);
           mb51Rows = rows;
           mb51RawMatrix = matrix;

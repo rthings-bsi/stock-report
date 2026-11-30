@@ -455,29 +455,18 @@ const INDO_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu
 
 export function parseDateSafe(val: string): Date | null {
   if (!val) return null;
-  const s = String(val).trim();
-  if (s.includes('/')) {
-    const parts = s.split('/');
-    if (parts.length === 3) {
-      const d = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10) - 1;
-      const y = parseInt(parts[2], 10);
-      if (!isNaN(d) && !isNaN(m) && !isNaN(y)) {
-        return new Date(Date.UTC(y, m, d, 12, 0, 0));
-      }
-    }
-  } else if (s.includes('-')) {
-    const parts = s.split('-');
-    if (parts.length === 3) {
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10) - 1;
-      const d = parseInt(parts[2], 10);
-      if (!isNaN(d) && !isNaN(m) && !isNaN(y)) {
-        return new Date(Date.UTC(y, m, d, 12, 0, 0));
-      }
-    }
-  }
-  return null;
+  const s = String(val).trim().split('T')[0].split(' ')[0];
+  const sep = s.includes('/') ? '/' : s.includes('-') ? '-' : null;
+  if (!sep) return null;
+  const parts = s.split(sep);
+  if (parts.length !== 3) return null;
+  const isYearFirst = parts[0].length === 4;
+  const y = parseInt(isYearFirst ? parts[0] : parts[2], 10);
+  const m = parseInt(parts[1], 10) - 1;
+  const d = parseInt(isYearFirst ? parts[2] : parts[0], 10);
+  if (isNaN(d) || isNaN(m) || isNaN(y) || m < 0 || m > 11 || d < 1 || d > 31) return null;
+  const fullYear = y < 100 ? 2000 + y : y;
+  return new Date(Date.UTC(fullYear, m, d, 12, 0, 0));
 }
 
 export function formatDateToYmd(d: Date): string {
@@ -531,20 +520,17 @@ export function getWeekDetails(dateObj: Date): {
 
 export function detectAvailableWeeks(
   snapshotKeys: string[],
-  productivityDates: string[] = []
+  productivityDates: string[] = [],
+  referenceDate: Date = new Date()
 ): WeeklyPeriod[] {
   const weekMap = new Map<string, {
     period: WeeklyPeriod;
     snapKeysSet: Set<string>;
     datesSet: Set<string>;
+    mondayMs: number;
   }>();
 
-  const processDateStr = (dateStr: string, snapKey?: string) => {
-    const dt = parseDateSafe(dateStr);
-    if (!dt) return;
-    const info = getWeekDetails(dt);
-    const ymd = formatDateToYmd(dt);
-
+  const ensureWeek = (info: ReturnType<typeof getWeekDetails>) => {
     if (!weekMap.has(info.id)) {
       weekMap.set(info.id, {
         period: {
@@ -559,31 +545,46 @@ export function detectAvailableWeeks(
         },
         snapKeysSet: new Set(),
         datesSet: new Set(),
+        mondayMs: parseDateSafe(info.startDate)!.getTime(),
       });
     }
-
-    const item = weekMap.get(info.id)!;
-    if (snapKey) item.snapKeysSet.add(snapKey);
-    item.datesSet.add(ymd);
+    return weekMap.get(info.id)!;
   };
 
-  snapshotKeys.forEach((k) => {
-    const cleanDate = k.replace(/^snap_/, '');
-    processDateStr(cleanDate, k);
+  const processDateStr = (dateStr: string, snapKey?: string) => {
+    const dt = parseDateSafe(dateStr);
+    if (!dt) return;
+    const item = ensureWeek(getWeekDetails(dt));
+    if (snapKey) item.snapKeysSet.add(snapKey);
+    item.datesSet.add(formatDateToYmd(dt));
+  };
+
+  snapshotKeys.forEach((k) => processDateStr(k.replace(/^snap_/, ''), k));
+  productivityDates.forEach((d) => processDateStr(d));
+
+  if (weekMap.size === 0) return [];
+
+  // Lengkapi seluruh pekan kalender secara kontinu (tanpa lompat) sampai pekan berjalan (WIB)
+  const wibToday = new Date(referenceDate.getTime() + 7 * 60 * 60 * 1000);
+  let minMondayMs = Infinity;
+  let maxMondayMs = parseDateSafe(getWeekDetails(wibToday).startDate)!.getTime();
+  weekMap.forEach((v) => {
+    if (v.mondayMs < minMondayMs) minMondayMs = v.mondayMs;
+    if (v.mondayMs > maxMondayMs) maxMondayMs = v.mondayMs;
   });
 
-  productivityDates.forEach((d) => {
-    processDateStr(d);
-  });
+  const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  for (let ms = minMondayMs; ms <= maxMondayMs; ms += ONE_WEEK_MS) {
+    ensureWeek(getWeekDetails(new Date(ms)));
+  }
 
-  const result: WeeklyPeriod[] = [];
-  weekMap.forEach((val) => {
-    val.period.snapshotKeys = Array.from(val.snapKeysSet).sort();
-    val.period.dates = Array.from(val.datesSet).sort();
-    result.push(val.period);
-  });
-
-  return result.sort((a, b) => b.id.localeCompare(a.id));
+  return Array.from(weekMap.values())
+    .map((val) => {
+      val.period.snapshotKeys = Array.from(val.snapKeysSet).sort();
+      val.period.dates = Array.from(val.datesSet).sort();
+      return val.period;
+    })
+    .sort((a, b) => b.startDate.localeCompare(a.startDate));
 }
 
 // ==============================================================================
@@ -617,6 +618,14 @@ export interface MB51WeeklyAggregation {
   }>;
 }
 
+function getWeekMB51Records(dataset: MB51Dataset | null, period: WeeklyPeriod) {
+  if (!dataset || !Array.isArray(dataset.records) || dataset.records.length === 0) return [];
+  const targetMode = dataset.records.some((r) => r.dateMode === 'tanggal_kerja') ? 'tanggal_kerja' : 'posting_date';
+  return dataset.records.filter(
+    (r) => r.dateMode === targetMode && r.tanggal >= period.startDate && r.tanggal <= period.endDate
+  );
+}
+
 export function aggregateMB51ForWeek(
   dataset: MB51Dataset | null,
   period: WeeklyPeriod
@@ -638,17 +647,10 @@ export function aggregateMB51ForWeek(
     gudangMap: new Map(),
   };
 
-  if (!dataset || !Array.isArray(dataset.records) || dataset.records.length === 0) {
+  const weekRecords = getWeekMB51Records(dataset, period);
+  if (weekRecords.length === 0) {
     return result;
   }
-
-  const hasTkMode = dataset.records.some((r) => r.dateMode === 'tanggal_kerja');
-  const targetMode = hasTkMode ? 'tanggal_kerja' : 'posting_date';
-
-  const weekRecords = dataset.records.filter((r) => {
-    if (r.dateMode !== targetMode) return false;
-    return r.tanggal >= period.startDate && r.tanggal <= period.endDate;
-  });
 
   weekRecords.forEach((r) => {
     const inKg = r.hhInKg || 0;
@@ -2023,18 +2025,7 @@ export function computeWeeklyProductivity(
     dailyTrend: [],
   };
 
-  if (!dataset || !Array.isArray(dataset.records) || dataset.records.length === 0) {
-    return emptySummary;
-  }
-
-  const hasTkMode = dataset.records.some((r) => r.dateMode === 'tanggal_kerja');
-  const targetMode = hasTkMode ? 'tanggal_kerja' : 'posting_date';
-
-  const weekRecords = dataset.records.filter((r) => {
-    if (r.dateMode !== targetMode) return false;
-    return r.tanggal >= weekPeriod.startDate && r.tanggal <= weekPeriod.endDate;
-  });
-
+  const weekRecords = getWeekMB51Records(dataset, weekPeriod);
   if (weekRecords.length === 0) {
     return emptySummary;
   }

@@ -2321,20 +2321,28 @@ export async function readExcelWorkbookMultiSheets(
   return result;
 }
 
-export async function readExcelFileRawMatrix(file: File): Promise<unknown[][]> {
+export async function readExcelFileRawMatrix(file: File, preferredSheetKeyword?: string): Promise<unknown[][]> {
   const workbook = await parseWorkbookFromFile(file);
   if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) return [];
 
-  // Prioritaskan sheet berdasarkan kata kunci STO atau yang bukan sheet petunjuk/info
+  // Prioritaskan sheet sesuai parameter (mis. 'mb51') atau kata kunci STO, lalu sheet data terbesar
   const sheetNames = workbook.SheetNames;
   let targetSheetName = sheetNames[0];
 
-  const stoSheet = sheetNames.find((name) => {
-    const lower = name.toLowerCase();
-    return lower.includes('sto') || lower.includes('opname') || lower.includes('rekonsiliasi') || lower.includes('fisik');
-  });
+  const preferredSheet = preferredSheetKeyword
+    ? sheetNames.find((name) => name.toLowerCase().includes(preferredSheetKeyword.toLowerCase()))
+    : undefined;
 
-  if (stoSheet) {
+  const stoSheet = preferredSheet
+    ? undefined
+    : sheetNames.find((name) => {
+        const lower = name.toLowerCase();
+        return lower.includes('sto') || lower.includes('opname') || lower.includes('rekonsiliasi') || lower.includes('fisik');
+      });
+
+  if (preferredSheet) {
+    targetSheetName = preferredSheet;
+  } else if (stoSheet) {
     targetSheetName = stoSheet;
   } else {
     // Cari sheet dengan baris data terbanyak yang bukan 'petunjuk' atau 'info'

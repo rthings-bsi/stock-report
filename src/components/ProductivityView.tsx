@@ -274,12 +274,32 @@ export default function ProductivityView({
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  // Sinkronkan filter tanggal saat dipilih dari kalender header navbar
-  useEffect(() => {
-    if (activeDate && activeDate !== 'latest') {
-      setSelectedDate(activeDate);
+  const prevActiveDateRef = useRef<string | undefined>(activeDate);
+  const manualPickTsRef = useRef<number>(0);
+
+  const deriveAvailableDates = (ds: MB51Dataset | null): string[] => {
+    if (!ds) return [];
+    const set = new Set<string>(ds.tanggalKerjaDates?.length ? ds.tanggalKerjaDates : (ds.postingDates || []));
+    for (const r of ds.records || []) {
+      if (r.dateMode === dateMode && r.tanggal) set.add(r.tanggal);
     }
-  }, [activeDate]);
+    return Array.from(set).sort();
+  };
+
+  const availableDates = useMemo(() => deriveAvailableDates(dataset), [dataset]);
+
+  // Sinkronkan filter tanggal hanya jika activeDate berubah dari kalender header navbar
+  useEffect(() => {
+    if (prevActiveDateRef.current !== activeDate) {
+      prevActiveDateRef.current = activeDate;
+      if (Date.now() - manualPickTsRef.current < 3000 && !availableDates.includes(activeDate || '')) {
+        return;
+      }
+      if (activeDate && activeDate !== 'latest') {
+        setSelectedDate(activeDate);
+      }
+    }
+  }, [activeDate, availableDates]);
 
   useEffect(() => {
     let mounted = true;
@@ -295,9 +315,7 @@ export default function ProductivityView({
         if (mounted) {
           setDataset(json.dataset);
           setHeadcount(json.headcount);
-          const dates: string[] = json.dataset?.tanggalKerjaDates?.length
-            ? json.dataset.tanggalKerjaDates
-            : (json.dataset?.postingDates || []);
+          const dates = deriveAvailableDates(json.dataset);
           if (dates.length) {
             if (activeDate && activeDate !== 'latest' && dates.includes(activeDate)) {
               setSelectedDate(activeDate);
@@ -316,15 +334,11 @@ export default function ProductivityView({
     return () => {
       mounted = false;
     };
-  }, [refreshTrigger, activeDate]);
-
-  const availableDates = useMemo(() => {
-    if (!dataset) return [];
-    if (dataset.tanggalKerjaDates?.length) return dataset.tanggalKerjaDates;
-    return dataset.postingDates || [];
-  }, [dataset]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshTrigger]);
 
   const handleDateSelect = (newDate: string) => {
+    manualPickTsRef.current = Date.now();
     setSelectedDate(newDate);
     if (onDateChange && newDate !== 'ALL') {
       onDateChange(newDate);
@@ -873,7 +887,7 @@ export default function ProductivityView({
     setUploadError(null);
     try {
       // Parse client-side dengan raw matrix & parseMB51File (Bebas ketergantungan runtime Python)
-      const rawMatrix = await readExcelFileRawMatrix(file);
+      const rawMatrix = await readExcelFileRawMatrix(file, 'mb51');
       const parsedDataset = parseMB51File(rawMatrix, file.name);
 
       const res = await fetch('/api/productivity', {
@@ -1289,7 +1303,7 @@ export default function ProductivityView({
     (calcMode !== 'handheld_clean' ? 1 : 0);
 
   const resetFilters = () => {
-    handleDateSelect(dataset?.postingDates?.[dataset.postingDates.length - 1] || 'ALL');
+    handleDateSelect(defaultDate);
     setFilterShift('ALL');
     setFilterGudang('ALL');
     setCalcMode('handheld_clean');

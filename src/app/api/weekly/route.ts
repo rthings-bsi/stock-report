@@ -84,21 +84,43 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const requestedWeek = searchParams.get('week');
 
-    // 1. Ambil data produktivitas dari JSON / DB
+    const db = getLocalDb();
+
+    // 1. Ambil data produktivitas (Supabase -> SQLite -> JSON lokal)
     let prodDataset: MB51Dataset | null = null;
-    try {
-      if (fs.existsSync(PRODUCTIVITY_JSON_PATH)) {
-        const rawJson = fs.readFileSync(PRODUCTIVITY_JSON_PATH, 'utf-8');
-        prodDataset = JSON.parse(rawJson);
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const { data: supaRow } = await supabase
+          .from('productivity_data')
+          .select('dataset')
+          .eq('data_key', 'current')
+          .maybeSingle();
+        if (supaRow?.dataset) {
+          prodDataset = parseJsonSafe(supaRow.dataset, null);
+        }
+      } catch (e) {
+        console.warn('Supabase productivity read warning in weekly route:', e);
       }
-    } catch (e) {
-      console.warn('Failed to load mb51_productivity.json in weekly route:', e);
+    }
+    if (!prodDataset && db) {
+      try {
+        const row = db.prepare("SELECT dataset FROM productivity_data WHERE data_key = 'current' LIMIT 1").get();
+        if (row?.dataset) prodDataset = parseJsonSafe(row.dataset, null);
+      } catch (e) {
+        console.warn('SQLite productivity read warning in weekly route:', e);
+      }
+    }
+    if (!prodDataset) {
+      try {
+        if (fs.existsSync(PRODUCTIVITY_JSON_PATH)) {
+          prodDataset = JSON.parse(fs.readFileSync(PRODUCTIVITY_JSON_PATH, 'utf-8'));
+        }
+      } catch (e) {
+        console.warn('Failed to load mb51_productivity.json in weekly route:', e);
+      }
     }
 
-    const prodDates = prodDataset?.tanggalKerjaDates || prodDataset?.postingDates || [];
-
     // 2. Ambil list snapshots komprehensif dari SQLite / Supabase
-    const db = getLocalDb();
     let snapshotRows: Array<{
       snapshot_key: string;
       last_updated: string;
@@ -163,9 +185,32 @@ export async function GET(request: Request) {
     }
 
     const snapshotKeys = snapshotRows.map((s) => s.snapshot_key);
+    const extraDates: string[] = [
+      ...(prodDataset?.tanggalKerjaDates || []),
+      ...(prodDataset?.postingDates || []),
+      ...(prodDataset?.records || []).map((r) => r.tanggal),
+    ].filter((d) => Boolean(d) && !String(d).startsWith('2025'));
 
-    // 3. Deteksi seluruh pekan yang tersedia
-    const availableWeeks = detectAvailableWeeks(snapshotKeys, prodDates);
+    snapshotRows.forEach((snap) => {
+      const ncList = parseJsonSafe(snap.nc_progress_data, []);
+      if (Array.isArray(ncList)) ncList.forEach((it) => { if (it?.postingDate || it?.entryDate) extraDates.push(it.postingDate || it.entryDate); });
+      const incList = parseJsonSafe(snap.incoming_packaging_data, []);
+      if (Array.isArray(incList)) incList.forEach((it) => { if (it?.tglIncoming) extraDates.push(it.tglIncoming); });
+      const dmgList = parseJsonSafe(snap.damaged_packaging_data, []);
+      if (Array.isArray(dmgList)) dmgList.forEach((it) => { if (it?.tglScanIn) extraDates.push(it.tglScanIn); });
+    });
+
+    if (db) {
+      try {
+        db.prepare('SELECT DISTINCT tgl_incoming AS d FROM incoming_packaging WHERE tgl_incoming IS NOT NULL').all()
+          .forEach((r: { d?: string }) => { if (r.d) extraDates.push(r.d); });
+        db.prepare('SELECT DISTINCT tgl_scan_in AS d FROM damaged_packaging WHERE tgl_scan_in IS NOT NULL').all()
+          .forEach((r: { d?: string }) => { if (r.d) extraDates.push(r.d); });
+      } catch {}
+    }
+
+    // 3. Deteksi seluruh pekan yang tersedia secara kontinu
+    const availableWeeks = detectAvailableWeeks(snapshotKeys, extraDates);
 
     if (availableWeeks.length === 0) {
       return NextResponse.json({
@@ -177,7 +222,9 @@ export async function GET(request: Request) {
     }
 
     // Tentukan pekan aktif (pilihan user atau pekan terbaru yang ada datanya)
-    let selectedPeriod = availableWeeks[0];
+    let selectedPeriod =
+      availableWeeks.find((w) => w.snapshotKeys.length > 0 || w.dates.length > 0) ||
+      availableWeeks[0];
     if (requestedWeek) {
       const matched = availableWeeks.find((w) => w.id === requestedWeek);
       if (matched) selectedPeriod = matched;

@@ -109,23 +109,76 @@ function loadProductivityDataset() {
 
 function sanitizeProductivityDataset(dataset: any) {
   if (!dataset || !Array.isArray(dataset.records)) return dataset;
-  const hasOldDemo = dataset.records.some((r: any) => String(r.tanggal || '').startsWith('2025'));
-  if (!hasOldDemo) return dataset;
 
   const records = dataset.records.filter((r: any) => !String(r.tanggal || '').startsWith('2025'));
   const hourlyRecords = Array.isArray(dataset.hourlyRecords)
     ? dataset.hourlyRecords.filter((h: any) => !String(h.tanggal || '').startsWith('2025'))
     : [];
-  const postingDates = (dataset.postingDates || []).filter((d: string) => !String(d).startsWith('2025'));
-  const tanggalKerjaDates = (dataset.tanggalKerjaDates || []).filter((d: string) => !String(d).startsWith('2025'));
+
+  const deriveDates = (mode: 'posting_date' | 'tanggal_kerja', existingList: unknown) => {
+    const set = new Set<string>(Array.isArray(existingList) ? existingList.map(String) : []);
+    for (const r of records) {
+      if (r.dateMode === mode && r.tanggal) set.add(String(r.tanggal));
+    }
+    return Array.from(set).filter((d) => d && !d.startsWith('2025')).sort();
+  };
 
   return {
     ...dataset,
     totalRowsRead: records.length,
-    postingDates,
-    tanggalKerjaDates,
+    postingDates: deriveDates('posting_date', dataset.postingDates),
+    tanggalKerjaDates: deriveDates('tanggal_kerja', dataset.tanggalKerjaDates),
     records,
     hourlyRecords,
+  };
+}
+
+function loadExistingProductivityDataset(db: any) {
+  if (db) {
+    try {
+      const row = db.prepare("SELECT dataset FROM productivity_data WHERE data_key = 'current' LIMIT 1").get() as any;
+      if (row?.dataset) return JSON.parse(row.dataset);
+    } catch {}
+  }
+  return loadProductivityDataset();
+}
+
+function mergeProductivityDatasets(existingDataset: any, incomingDataset: any) {
+  if (!existingDataset || !Array.isArray(existingDataset.records)) {
+    return sanitizeProductivityDataset(incomingDataset);
+  }
+
+  // Kunci replace per (dateMode|tanggal) agar Shift 3 dini hari H-1 tidak menghapus posting_date H-1 eksisting.
+  const incomingKeys = new Set<string>();
+  for (const r of incomingDataset.records) {
+    if (r.tanggal && !String(r.tanggal).startsWith('2025')) {
+      incomingKeys.add(`${r.dateMode || ''}|${r.tanggal}`);
+    }
+  }
+
+  const mergedRecords = existingDataset.records.filter(
+    (r: any) => !incomingKeys.has(`${r.dateMode || ''}|${r.tanggal}`) && !String(r.tanggal || '').startsWith('2025')
+  );
+  mergedRecords.push(...incomingDataset.records.filter((r: any) => !String(r.tanggal || '').startsWith('2025')));
+
+  const existingHourly = Array.isArray(existingDataset.hourlyRecords) ? existingDataset.hourlyRecords : [];
+  const incomingHourly = Array.isArray(incomingDataset.hourlyRecords) ? incomingDataset.hourlyRecords : [];
+  const mergedHourly = existingHourly.filter(
+    (hb: any) => !incomingKeys.has(`${hb.dateMode || ''}|${hb.tanggal}`) && !String(hb.tanggal || '').startsWith('2025')
+  );
+  mergedHourly.push(...incomingHourly.filter((hb: any) => !String(hb.tanggal || '').startsWith('2025')));
+
+  const datesFor = (mode: 'posting_date' | 'tanggal_kerja') =>
+    Array.from(new Set(mergedRecords.filter((r: any) => r.dateMode === mode && r.tanggal).map((r: any) => String(r.tanggal)))).sort();
+
+  return {
+    sourceFile: incomingDataset.sourceFile || existingDataset.sourceFile || 'SAP_MB51_Export.xlsx',
+    lastUpdated: incomingDataset.lastUpdated || new Date().toISOString(),
+    totalRowsRead: (existingDataset.totalRowsRead || 0) + (incomingDataset.totalRowsRead || 0),
+    postingDates: datesFor('posting_date'),
+    tanggalKerjaDates: datesFor('tanggal_kerja'),
+    records: mergedRecords,
+    hourlyRecords: mergedHourly,
   };
 }
 
@@ -445,61 +498,14 @@ export async function POST(request: Request) {
             }
           } catch {}
         }
+        const db = getLocalDb();
         if (!existingDataset) {
-          const db = getLocalDb();
-          if (db) {
-            try {
-              const row = db.prepare("SELECT dataset FROM productivity_data WHERE data_key = 'current' LIMIT 1").get() as any;
-              if (row?.dataset) {
-                existingDataset = JSON.parse(row.dataset);
-              }
-            } catch {}
-          }
-        }
-        if (!existingDataset) {
-          existingDataset = loadProductivityDataset();
+          existingDataset = loadExistingProductivityDataset(db);
         }
 
-        let finalDataset = incomingDataset;
-        if (existingDataset && Array.isArray(existingDataset.records) && !body.replace) {
-          // Merge: tanggal yang ada di incoming akan menimpa/menambah, tanggal lain tetap dipertahankan
-          // Pastikan data demo legacy 2025 tidak diikutkan lagi
-          const incomingDates = new Set<string>();
-          for (const r of incomingDataset.records) {
-            if (r.tanggal && !String(r.tanggal).startsWith('2025')) incomingDates.add(r.tanggal);
-          }
-
-          const mergedRecords = existingDataset.records
-            .filter((r: any) => !incomingDates.has(r.tanggal) && !String(r.tanggal || '').startsWith('2025'));
-          mergedRecords.push(...incomingDataset.records.filter((r: any) => !String(r.tanggal || '').startsWith('2025')));
-
-          let mergedHourly: any[] = [];
-          if (Array.isArray(incomingDataset.hourlyRecords)) {
-            const existingHourly = Array.isArray(existingDataset.hourlyRecords) ? existingDataset.hourlyRecords : [];
-            mergedHourly = existingHourly
-              .filter((hb: any) => !incomingDates.has(hb.tanggal) && !String(hb.tanggal || '').startsWith('2025'));
-            mergedHourly.push(...incomingDataset.hourlyRecords.filter((hb: any) => !String(hb.tanggal || '').startsWith('2025')));
-          } else if (Array.isArray(existingDataset.hourlyRecords)) {
-            mergedHourly = existingDataset.hourlyRecords.filter((hb: any) => !String(hb.tanggal || '').startsWith('2025'));
-          }
-
-          const postingDates = Array.from(
-            new Set([...(existingDataset.postingDates || []), ...(incomingDataset.postingDates || [])])
-          ).filter((d) => !String(d).startsWith('2025')).sort();
-          const tanggalKerjaDates = Array.from(
-            new Set([...(existingDataset.tanggalKerjaDates || []), ...(incomingDataset.tanggalKerjaDates || [])])
-          ).filter((d) => !String(d).startsWith('2025')).sort();
-
-          finalDataset = {
-            sourceFile: incomingDataset.sourceFile || existingDataset.sourceFile || 'SAP_MB51_Export.xlsx',
-            lastUpdated: incomingDataset.lastUpdated || new Date().toISOString(),
-            totalRowsRead: (existingDataset.totalRowsRead || 0) + (incomingDataset.totalRowsRead || 0),
-            postingDates,
-            tanggalKerjaDates,
-            records: mergedRecords,
-            hourlyRecords: mergedHourly,
-          };
-        }
+        const finalDataset = body.replace
+          ? sanitizeProductivityDataset(incomingDataset)
+          : mergeProductivityDatasets(existingDataset, incomingDataset);
 
         // 1. Simpan ke JSON Lokal jika bisa
         try {
@@ -510,7 +516,6 @@ export async function POST(request: Request) {
         }
 
         // 2. Simpan ke SQLite
-        const db = getLocalDb();
         if (db) {
           try {
             db.prepare(`
@@ -611,14 +616,24 @@ export async function POST(request: Request) {
           throw new Error('Parser tidak menghasilkan output data yang valid');
         }
 
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.copyFileSync(tmpOutputPath, PRODUCTIVITY_JSON_PATH);
+        const incomingParsed = JSON.parse(fs.readFileSync(tmpOutputPath, 'utf-8'));
+        const db = getLocalDb();
+        let existingDataset = loadExistingProductivityDataset(db);
+        if (!existingDataset && isSupabaseConfigured && supabase) {
+          try {
+            const { data: supaRow } = await supabase.from('productivity_data').select('dataset').eq('data_key', 'current').maybeSingle();
+            if (supaRow?.dataset) {
+              existingDataset = typeof supaRow.dataset === 'string' ? JSON.parse(supaRow.dataset) : supaRow.dataset;
+            }
+          } catch {}
+        }
+        const dataset = mergeProductivityDatasets(existingDataset, incomingParsed);
 
-        const dataset = loadProductivityDataset();
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(PRODUCTIVITY_JSON_PATH, JSON.stringify(dataset, null, 2), 'utf-8');
         const headcount = loadHeadcountConfig();
 
         // Simpan ke SQLite
-        const db = getLocalDb();
         if (db) {
           try {
             db.prepare(`
