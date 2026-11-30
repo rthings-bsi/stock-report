@@ -18,6 +18,10 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const maxDuration = 60;
 
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+};
+
 const DATA_DIR = path.join(process.cwd(), 'data');
 const PRODUCTIVITY_JSON_PATH = path.join(DATA_DIR, 'mb51_productivity.json');
 const HEADCOUNT_JSON_PATH = path.join(DATA_DIR, 'mb51_headcount.json');
@@ -284,12 +288,15 @@ export async function GET(request: Request) {
             ? (typeof supaRow.headcount === 'string' ? JSON.parse(supaRow.headcount) : supaRow.headcount)
             : loadHeadcountConfig();
 
-          return NextResponse.json({
-            success: true,
-            dataset,
-            headcount,
-            source: 'supabase',
-          });
+          return NextResponse.json(
+            {
+              success: true,
+              dataset,
+              headcount,
+              source: 'supabase',
+            },
+            { headers: NO_CACHE_HEADERS }
+          );
         }
       } catch (supaErr) {
         console.warn('Supabase productivity read warning:', supaErr);
@@ -481,8 +488,11 @@ export async function POST(request: Request) {
         }
 
         const incomingDataset = body.dataset;
-        if (!incomingDataset || !Array.isArray(incomingDataset.records)) {
-          return NextResponse.json({ success: false, error: 'Dataset MB51 tidak valid' }, { status: 400 });
+        if (!incomingDataset || !Array.isArray(incomingDataset.records) || incomingDataset.records.length === 0) {
+          return NextResponse.json(
+            { success: false, error: 'Dataset MB51 kosong atau tidak memuat transaksi yang valid' },
+            { status: 400 }
+          );
         }
 
         // Ambil dataset eksisting untuk proses merge cerdas

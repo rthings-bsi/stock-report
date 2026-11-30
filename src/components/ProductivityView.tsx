@@ -307,7 +307,7 @@ export default function ProductivityView({
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/productivity');
+        const res = await fetch('/api/productivity', { cache: 'no-store' });
         const json = await res.json();
         if (!res.ok || !json.success) {
           throw new Error(json.error || 'Gagal memuat data produktivitas');
@@ -889,6 +889,9 @@ export default function ProductivityView({
       // Parse client-side dengan raw matrix & parseMB51File (Bebas ketergantungan runtime Python)
       const rawMatrix = await readExcelFileRawMatrix(file, 'mb51');
       const parsedDataset = parseMB51File(rawMatrix, file.name);
+      if (!parsedDataset.records || parsedDataset.records.length === 0) {
+        throw new Error(`File "${file.name}" tidak memuat baris transaksi MB51 yang valid.`);
+      }
 
       const res = await fetch('/api/productivity', {
         method: 'POST',
