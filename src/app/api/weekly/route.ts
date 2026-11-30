@@ -4,6 +4,7 @@ import path from 'path';
 import { hasPermission, isAuthContext, requireAuth } from '@/lib/auth-server';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
+  getNormalizedNcProgressBySnapshotKeys,
   getNormalizedSnapshotFromSupabase,
   getNormalizedSnapshotsListFromSupabase,
 } from '@/lib/supabaseNormalized';
@@ -248,31 +249,7 @@ export async function GET(request: Request) {
       if (matched) selectedPeriod = matched;
     }
 
-    // 4. Kumpulkan transaksi NC unik di pekan ini dari snapshot terkait
-    const uniqueNcMap = new Map<string, NCProgressTransaction>();
-
-    snapshotRows.forEach((snap) => {
-      if (!snap.nc_progress_data) return;
-      const items: NCProgressTransaction[] = parseJsonSafe(snap.nc_progress_data, []);
-      if (!Array.isArray(items)) return;
-
-      items.forEach((it, idx) => {
-        const dStr = it.postingDate || it.entryDate || '';
-        const dt = parseDateSafe(dStr);
-        if (!dt) return;
-        const ymd = formatDateToYmd(dt);
-        if (ymd >= selectedPeriod.startDate && ymd <= selectedPeriod.endDate) {
-          const txId = it.id || `${it.materialDocument}_${it.materialDocItem || idx}_${it.movementType}`;
-          if (!uniqueNcMap.has(txId)) {
-            uniqueNcMap.set(txId, it);
-          }
-        }
-      });
-    });
-
-    const allNcTransactions = Array.from(uniqueNcMap.values());
-
-    // 5. Filter snapshot dalam pekan ini & snapshot sebelum pekan ini sebagai start snapshot
+    // 4. Filter snapshot dalam pekan ini & snapshot sebelum pekan ini sebagai start snapshot
     const weekSnapshots = snapshotRows.filter((s) => {
       const snapDate = s.snapshot_key.replace(/^snap_/, '');
       return snapDate >= selectedPeriod.startDate && snapDate <= selectedPeriod.endDate;
@@ -293,7 +270,7 @@ export async function GET(request: Request) {
       lastSnap = weekSnapshots[0];
     }
 
-    // Jika snapshot terpilih hanya tersedia di tabel ternormalisasi Supabase, hydrate langsung
+    // Jika snapshot terpilih hanya tersedia di tabel ternormalisasi Supabase, hydrate sebelum ekstraksi modul & NC
     const hydrateNormalizedIfEmpty = async (
       snap: (typeof snapshotRows)[number] | null
     ): Promise<(typeof snapshotRows)[number] | null> => {
@@ -333,6 +310,60 @@ export async function GET(request: Request) {
         ]);
       }
     }
+
+    // 5. Kumpulkan transaksi NC unik di pekan ini dari snapshot terkait (sudah termasuk hasil hidrasi)
+    const hydratedByKey = new Map<string, (typeof snapshotRows)[number]>();
+    if (firstSnap) hydratedByKey.set(firstSnap.snapshot_key, firstSnap);
+    if (lastSnap) hydratedByKey.set(lastSnap.snapshot_key, lastSnap);
+
+    const uniqueNcMap = new Map<string, NCProgressTransaction>();
+    const collectNcItems = (items: NCProgressTransaction[]) => {
+      if (!Array.isArray(items)) return;
+      items.forEach((it, idx) => {
+        const dStr = it.postingDate || it.entryDate || '';
+        const dt = parseDateSafe(dStr);
+        if (!dt) return;
+        const ymd = formatDateToYmd(dt);
+        if (ymd >= selectedPeriod.startDate && ymd <= selectedPeriod.endDate) {
+          const txId = it.id || `${it.materialDocument}_${it.materialDocItem || idx}_${it.movementType}`;
+          if (!uniqueNcMap.has(txId)) {
+            uniqueNcMap.set(txId, it);
+          }
+        }
+      });
+    };
+
+    snapshotRows.forEach((snap) => {
+      const source = hydratedByKey.get(snap.snapshot_key) ?? snap;
+      if (!source.nc_progress_data) return;
+      collectNcItems(parseJsonSafe(source.nc_progress_data, []));
+    });
+
+    if (!db && isSupabaseConfigured && supabase) {
+      const missingNcKeys = [
+        ...weekSnapshots,
+        ...(priorSnap ? [priorSnap] : []),
+      ]
+        .map((s) => hydratedByKey.get(s.snapshot_key) ?? s)
+        .filter((s) => parseJsonSafe(s.nc_progress_data, []).length === 0)
+        .map((s) => s.snapshot_key);
+
+      if (missingNcKeys.length > 0) {
+        const normNc = await getNormalizedNcProgressBySnapshotKeys(supabase, missingNcKeys).catch(() => []);
+        collectNcItems(normNc as NCProgressTransaction[]);
+      }
+
+      // Fallback bila pekan berasal dari MB51 sedangkan data NC bulanan tersimpan di snapshot terbaru
+      if (uniqueNcMap.size === 0 && snapshotRows.length > 0) {
+        const latestKey = snapshotRows[snapshotRows.length - 1].snapshot_key;
+        if (!hydratedByKey.has(latestKey) && !missingNcKeys.includes(latestKey)) {
+          const normNc = await getNormalizedNcProgressBySnapshotKeys(supabase, [latestKey]).catch(() => []);
+          collectNcItems(normNc as NCProgressTransaction[]);
+        }
+      }
+    }
+
+    const allNcTransactions = Array.from(uniqueNcMap.values());
 
     // Ekstraksi data modul dari snapshot awal dan akhir
     const firstPipes: WarehousePipeCapacity[] = parseJsonSafe(firstSnap?.pipe_capacities, []);

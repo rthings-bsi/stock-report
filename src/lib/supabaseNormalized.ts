@@ -66,6 +66,72 @@ export async function getNormalizedSnapshotsListFromSupabase(supabase: SupabaseC
   return data || [];
 }
 
+// Paginasi agar tidak terpotong batas default PostgREST 1.000 baris pada tabel besar (loo_items, nc_progress)
+async function fetchAllSnapshotRows(supabase: SupabaseClient, table: string, snapKey: string) {
+  const pageSize = 1000;
+  const all: any[] = [];
+  for (let offset = 0; offset < 50000; offset += pageSize) {
+    const { data, error } = await supabase
+      .from(table)
+      .select('*')
+      .eq('snapshot_key', snapKey)
+      .range(offset, offset + pageSize - 1);
+    if (error || !data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < pageSize) break;
+  }
+  return { data: all };
+}
+
+function mapNcProgressRow(r: any) {
+  return {
+    id: r.item_id || String(r.id),
+    entryDate: r.entry_date,
+    timeOfEntry: r.time_of_entry,
+    plant: r.plant,
+    storageLocation: r.storage_location,
+    postingDate: r.posting_date,
+    movementType: r.movement_type,
+    customer: r.customer,
+    purchaseOrder: r.purchase_order,
+    order: r.order_no,
+    workCenter: r.work_center,
+    material: r.material,
+    materialDescription: r.material_description,
+    batch: r.batch,
+    qtyInUnOfEntry: Number(r.qty_in_un_of_entry) || 0,
+    quantity: Number(r.quantity) || 0,
+    amountInLC: Number(r.amount_in_lc) || 0,
+    documentHeaderText: r.document_header_text,
+    materialDocument: r.material_document,
+    materialDocItem: r.material_doc_item,
+    reference: r.reference,
+    grGiSlip: r.gr_gi_slip,
+    userName: r.user_name,
+    text: r.text,
+    unloadingPoint: r.unloading_point,
+    salesOrder: r.sales_order,
+    salesOrderItem: r.sales_order_item,
+    kgGI: Number(r.kg_gi) || 0,
+    kgGR: Number(r.kg_gr) || 0,
+    transactionType: r.transaction_type,
+    ncrNumber: r.ncr_number,
+    problemRemark: r.problem_remark,
+  };
+}
+
+export async function getNormalizedNcProgressBySnapshotKeys(
+  supabase: SupabaseClient,
+  snapshotKeys: string[]
+) {
+  const keys = Array.from(new Set(snapshotKeys.filter(Boolean)));
+  if (keys.length === 0) return [];
+  const results = await Promise.all(
+    keys.map((k) => fetchAllSnapshotRows(supabase, 'nc_progress', k))
+  );
+  return results.flatMap((res) => (res.data || []).map(mapNcProgressRow));
+}
+
 export async function getNormalizedSnapshotFromSupabase(
   supabase: SupabaseClient,
   key: string,
@@ -103,23 +169,6 @@ export async function getNormalizedSnapshotFromSupabase(
   const snapshotKey = header.snapshot_key;
   const includeSto = Boolean(options?.includeSto);
 
-  // Paginasi agar tidak terpotong batas default PostgREST 1.000 baris pada tabel besar seperti loo_items
-  const fetchAllSnapshotRows = async (table: string, snapKey: string) => {
-    const pageSize = 1000;
-    const all: any[] = [];
-    for (let offset = 0; offset < 20000; offset += pageSize) {
-      const { data, error } = await supabase
-        .from(table)
-        .select('*')
-        .eq('snapshot_key', snapKey)
-        .range(offset, offset + pageSize - 1);
-      if (error || !data || data.length === 0) break;
-      all.push(...data);
-      if (data.length < pageSize) break;
-    }
-    return { data: all };
-  };
-
   // Fetch all child tables concurrently
   const [
     pipeRes,
@@ -141,12 +190,12 @@ export async function getNormalizedSnapshotFromSupabase(
     supabase.from('coil_strip').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('nc_warehouse').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('nc_items').select('*').eq('snapshot_key', snapshotKey),
-    fetchAllSnapshotRows('loo_items', snapshotKey),
+    fetchAllSnapshotRows(supabase, 'loo_items', snapshotKey),
     supabase.from('unfifo_items').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('unfifo_coil').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('unfifo_pipe').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('damaged_packaging').select('*').eq('snapshot_key', snapshotKey),
-    supabase.from('nc_progress').select('*').eq('snapshot_key', snapshotKey),
+    fetchAllSnapshotRows(supabase, 'nc_progress', snapshotKey),
     includeSto
       ? supabase.from('stock_opname').select('*').eq('snapshot_key', snapshotKey).limit(1)
       : Promise.resolve({ data: [] as any }),
@@ -165,8 +214,8 @@ export async function getNormalizedSnapshotFromSupabase(
         .limit(1);
 
       if (latestRow && latestRow.length > 0) {
-        if (!isSingle && table === 'loo_items') {
-          const { data: fbData } = await fetchAllSnapshotRows(table, latestRow[0].snapshot_key);
+        if (!isSingle && (table === 'loo_items' || table === 'nc_progress')) {
+          const { data: fbData } = await fetchAllSnapshotRows(supabase, table, latestRow[0].snapshot_key);
           if (fbData && fbData.length > 0) return fbData;
         } else {
           const query = supabase.from(table).select('*').eq('snapshot_key', latestRow[0].snapshot_key);
@@ -388,40 +437,7 @@ export async function getNormalizedSnapshotFromSupabase(
   }));
 
   // 11. NC Progress
-  const ncProgressData = ncProgDataRows.map((r: any) => ({
-    id: r.item_id || String(r.id),
-    entryDate: r.entry_date,
-    timeOfEntry: r.time_of_entry,
-    plant: r.plant,
-    storageLocation: r.storage_location,
-    postingDate: r.posting_date,
-    movementType: r.movement_type,
-    customer: r.customer,
-    purchaseOrder: r.purchase_order,
-    order: r.order_no,
-    workCenter: r.work_center,
-    material: r.material,
-    materialDescription: r.material_description,
-    batch: r.batch,
-    qtyInUnOfEntry: Number(r.qty_in_un_of_entry) || 0,
-    quantity: Number(r.quantity) || 0,
-    amountInLC: Number(r.amount_in_lc) || 0,
-    documentHeaderText: r.document_header_text,
-    materialDocument: r.material_document,
-    materialDocItem: r.material_doc_item,
-    reference: r.reference,
-    grGiSlip: r.gr_gi_slip,
-    userName: r.user_name,
-    text: r.text,
-    unloadingPoint: r.unloading_point,
-    salesOrder: r.sales_order,
-    salesOrderItem: r.sales_order_item,
-    kgGI: Number(r.kg_gi) || 0,
-    kgGR: Number(r.kg_gr) || 0,
-    transactionType: r.transaction_type,
-    ncrNumber: r.ncr_number,
-    problemRemark: r.problem_remark,
-  }));
+  const ncProgressData = ncProgDataRows.map(mapNcProgressRow);
 
   // 12. Stock Opname
   const stoRow = stoDataRows && stoDataRows.length > 0 ? stoDataRows[0] : null;
