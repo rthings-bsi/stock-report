@@ -10,15 +10,13 @@ async function chunkInsert(supabase: SupabaseClient, table: string, rows: any[])
   for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
     chunks.push(rows.slice(i, i + CHUNK_SIZE));
   }
-  await Promise.all(
-    chunks.map(async (chunk) => {
-      const { error } = await supabase.from(table).insert(chunk);
-      if (error) {
-        console.warn(`[Supabase Normalized] Error inserting into ${table}:`, error);
-        throw error;
-      }
-    })
-  );
+  for (const chunk of chunks) {
+    const { error } = await supabase.from(table).insert(chunk);
+    if (error) {
+      console.warn(`[Supabase Normalized] Error inserting into ${table}:`, error);
+      throw error;
+    }
+  }
 }
 
 function isMissingColumnError(err: unknown, column: string): boolean {
@@ -502,6 +500,70 @@ export async function getNormalizedSnapshotFromSupabase(
   };
 }
 
+function mapNcProgressInsertRow(snapshotKey: string, np: any) {
+  return {
+    snapshot_key: snapshotKey,
+    item_id: np.id || null,
+    entry_date: np.entryDate || '',
+    time_of_entry: np.timeOfEntry || '',
+    plant: np.plant || '',
+    storage_location: np.storageLocation || '',
+    posting_date: np.postingDate || '',
+    movement_type: np.movementType || '',
+    customer: np.customer || '',
+    purchase_order: np.purchaseOrder || '',
+    order_no: np.order || '',
+    work_center: np.workCenter || '',
+    material: np.material || '',
+    material_description: np.materialDescription || '',
+    batch: np.batch || '',
+    qty_in_un_of_entry: np.qtyInUnOfEntry || 0,
+    quantity: np.quantity || 0,
+    amount_in_lc: np.amountInLC || 0,
+    document_header_text: np.documentHeaderText || '',
+    material_document: np.materialDocument || '',
+    material_doc_item: np.materialDocItem || '',
+    reference: np.reference || '',
+    gr_gi_slip: np.grGiSlip || '',
+    user_name: np.userName || '',
+    text: np.text || '',
+    unloading_point: np.unloadingPoint || '',
+    sales_order: np.salesOrder || '',
+    sales_order_item: np.salesOrderItem || '',
+    kg_gi: np.kgGI || 0,
+    kg_gr: np.kgGR || 0,
+    transaction_type: np.transactionType || '',
+    ncr_number: np.ncrNumber || '',
+    problem_remark: np.problemRemark || '',
+  };
+}
+
+export async function saveNormalizedNcProgressChunkToSupabase(
+  supabase: SupabaseClient,
+  snapshotKey: string,
+  lastUpdated: string,
+  items: any[],
+  replaceExisting = true
+) {
+  if (replaceExisting) {
+    const { error: headerErr } = await supabase
+      .from('snapshots')
+      .upsert({ snapshot_key: snapshotKey, last_updated: lastUpdated }, { onConflict: 'snapshot_key' });
+    if (headerErr) throw headerErr;
+
+    const { error: delErr } = await supabase
+      .from('nc_progress')
+      .delete()
+      .eq('snapshot_key', snapshotKey);
+    if (delErr) throw delErr;
+  }
+
+  if (items.length > 0) {
+    const rows = items.map((np) => mapNcProgressInsertRow(snapshotKey, np));
+    await chunkInsert(supabase, 'nc_progress', rows);
+  }
+}
+
 export async function saveNormalizedSnapshotToSupabase(
   supabase: SupabaseClient,
   data: {
@@ -821,41 +883,7 @@ export async function saveNormalizedSnapshotToSupabase(
   if (data.ncProgressData !== undefined && data.ncProgressData.length > 0) {
     tasks.push((async () => {
       await supabase.from('nc_progress').delete().eq('snapshot_key', snapshotKey);
-      const rows = data.ncProgressData!.map((np: any) => ({
-        snapshot_key: snapshotKey,
-        item_id: np.id || null,
-        entry_date: np.entryDate || '',
-        time_of_entry: np.timeOfEntry || '',
-        plant: np.plant || '',
-        storage_location: np.storageLocation || '',
-        posting_date: np.postingDate || '',
-        movement_type: np.movementType || '',
-        customer: np.customer || '',
-        purchase_order: np.purchaseOrder || '',
-        order_no: np.order || '',
-        work_center: np.workCenter || '',
-        material: np.material || '',
-        material_description: np.materialDescription || '',
-        batch: np.batch || '',
-        qty_in_un_of_entry: np.qtyInUnOfEntry || 0,
-        quantity: np.quantity || 0,
-        amount_in_lc: np.amountInLC || 0,
-        document_header_text: np.documentHeaderText || '',
-        material_document: np.materialDocument || '',
-        material_doc_item: np.materialDocItem || '',
-        reference: np.reference || '',
-        gr_gi_slip: np.grGiSlip || '',
-        user_name: np.userName || '',
-        text: np.text || '',
-        unloading_point: np.unloadingPoint || '',
-        sales_order: np.salesOrder || '',
-        sales_order_item: np.salesOrderItem || '',
-        kg_gi: np.kgGI || 0,
-        kg_gr: np.kgGR || 0,
-        transaction_type: np.transactionType || '',
-        ncr_number: np.ncrNumber || '',
-        problem_remark: np.problemRemark || '',
-      }));
+      const rows = data.ncProgressData!.map((np: any) => mapNcProgressInsertRow(snapshotKey, np));
       await chunkInsert(supabase, 'nc_progress', rows);
     })());
   }

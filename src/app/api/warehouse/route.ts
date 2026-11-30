@@ -4,6 +4,7 @@ import {
   getNormalizedSnapshotsListFromSupabase,
   getNormalizedSnapshotFromSupabase,
   saveNormalizedSnapshotToSupabase,
+  saveNormalizedNcProgressChunkToSupabase,
   deleteNormalizedSnapshotFromSupabase,
   deleteAllNormalizedSnapshotsFromSupabase,
 } from '../../../lib/supabaseNormalized';
@@ -933,6 +934,71 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, message: 'Audit SLoc data saved successfully' });
     }
 
+    // Handler simpan modul Progres NC & Repair terpisah & chunked agar aman dari limit payload 4.5MB Vercel
+    const isNcProgressModulePost = searchParams.get('module') === 'nc_progress' || body.module === 'nc_progress';
+    if (isNcProgressModulePost) {
+      if (
+        !hasPermission(auth, 'canUploadProgressNC') &&
+        !hasPermission(auth, 'canSaveSnapshot')
+      ) {
+        return NextResponse.json(
+          { success: false, error: 'Akses ditolak untuk menyimpan data Progres NC & Repair.' },
+          { status: 403 }
+        );
+      }
+
+      const dateKey = body.snapshotKey || `snap_${new Date().toISOString().slice(0, 10)}`;
+      const nowStr = body.lastUpdated || new Date().toLocaleString('id-ID');
+      const chunkIndex = Number(body.chunkIndex) || 0;
+      const ncList = Array.isArray(body.ncProgressData) ? body.ncProgressData : [];
+
+      let sqliteOk = false;
+      const db = getLocalDb();
+      if (db && ncList.length > 0) {
+        try {
+          let mergedLocal = ncList;
+          if (chunkIndex > 0) {
+            const cur = db.prepare('SELECT nc_progress_data FROM warehouse_snapshots WHERE snapshot_key = ? LIMIT 1').get(dateKey) as any;
+            const prev = cur?.nc_progress_data ? parseJsonSafe(cur.nc_progress_data, []) : [];
+            mergedLocal = Array.isArray(prev) ? [...prev, ...ncList] : ncList;
+          }
+          db.prepare(`
+            INSERT INTO warehouse_snapshots (
+              snapshot_key, last_updated, nc_progress_data,
+              pipe_capacities, fast_slow_data, coil_strip_data, nc_warehouse_data, nc_items, loo_st_data, loo_lt_data, unfifo_data
+            )
+            VALUES (?, ?, ?, '[]', '[]', '[]', '[]', '[]', '[]', '[]', '[]')
+            ON CONFLICT(snapshot_key) DO UPDATE SET
+              nc_progress_data = excluded.nc_progress_data,
+              last_updated = excluded.last_updated
+          `).run(dateKey, nowStr, JSON.stringify(mergedLocal));
+          sqliteOk = true;
+        } catch (e) {
+          console.warn('SQLite NC Progress module save warning:', e);
+        }
+      }
+
+      let supaOk = false;
+      if (isSupabaseConfigured && supabase) {
+        await saveNormalizedNcProgressChunkToSupabase(supabase, dateKey, nowStr, ncList, chunkIndex === 0);
+        supaOk = true;
+      }
+
+      if (!sqliteOk && !supaOk && isSupabaseConfigured) {
+        return NextResponse.json(
+          { success: false, error: 'Gagal menyimpan data Progres NC & Repair ke database.' },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: 'NC Progress chunk saved successfully',
+        count: ncList.length,
+        chunkIndex,
+      });
+    }
+
     const categories: string[] = Array.isArray(body.uploadedCategories)
       ? body.uploadedCategories.filter((c: unknown): c is string => typeof c === 'string')
       : [];
@@ -1456,7 +1522,7 @@ export async function POST(request: Request) {
           unfifoCoilData: finalUnfifoCoil,
           unfifoPipeData: finalUnfifoPipe,
           damagedPackagingData: finalDamagedPkg,
-          ncProgressData: finalNcProgress,
+          ncProgressData: uploadHasProgressNC ? finalNcProgress : undefined,
           stoData: finalStoData,
           customerBreakdown: finalCustBreakdown,
         });
@@ -1477,7 +1543,7 @@ export async function POST(request: Request) {
           unfifo_pipe_data: finalUnfifoPipe,
           damaged_packaging_data: finalDamagedPkg,
           incoming_packaging_data: finalIncomingPkg,
-          nc_progress_data: finalNcProgress,
+          ...(uploadHasProgressNC ? { nc_progress_data: finalNcProgress } : {}),
           customer_breakdown: finalCustBreakdown,
         };
 
@@ -1534,7 +1600,14 @@ export async function POST(request: Request) {
         ? { looSTData: finalLooST, looLTData: finalLooLT }
         : {};
 
-    if (sqliteSaved || supabaseSaved || isSupabaseConfigured) {
+    if (!sqliteSaved && !supabaseSaved && isSupabaseConfigured) {
+      return NextResponse.json(
+        { success: false, error: 'Gagal menyimpan snapshot ke database Supabase.' },
+        { status: 500 }
+      );
+    }
+
+    if (sqliteSaved || supabaseSaved) {
       return NextResponse.json({
         success: true,
         message: 'Snapshot tersimpan dengan sukses',

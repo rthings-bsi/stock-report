@@ -1015,14 +1015,14 @@ export default function Home() {
 
     // 1. Simpan ke database server (Prioritas utama)
     try {
-      // Pisahkan modul STO, Audit SLoc & Produktivitas agar main warehouse POST tidak melampaui limit payload Vercel (4.5 MB)
-      const { stoData: _, auditSLocData: __, ...mainPostState } = mergedFullState;
+      // Pisahkan modul besar (STO, Audit SLoc, Progres NC, Produktivitas) agar main warehouse POST tidak melampaui limit payload Vercel (4.5 MB)
+      const { stoData: _, auditSLocData: __, ncProgressData: ___, ...mainPostState } = mergedFullState;
       if (Array.isArray(mainPostState.uploadedCategories)) {
         mainPostState.uploadedCategories = mainPostState.uploadedCategories.filter(
-          (c) => c !== 'sto' && c !== 'audit_sloc' && c !== 'productivity'
+          (c) => c !== 'sto' && c !== 'audit_sloc' && c !== 'productivity' && c !== 'progress_nc'
         );
       }
-      const hasOtherModulesToPost = hasPipe || hasCoil || hasLoo || hasDamagedPkg || hasIncomingPkg || hasProgressNC;
+      const hasOtherModulesToPost = hasPipe || hasCoil || hasLoo || hasDamagedPkg || hasIncomingPkg;
 
       if (hasOtherModulesToPost) {
         const res = await fetch('/api/warehouse', {
@@ -1033,8 +1033,12 @@ export default function Home() {
 
         const resJson = await res.json().catch(() => null);
         if (!res.ok || !resJson?.success) {
-          console.error('Server save error:', resJson);
-        } else if (Array.isArray(resJson.looSTData) && Array.isArray(resJson.looLTData)) {
+          const errText = resJson?.error || `HTTP ${res.status}`;
+          console.error('Server save error:', resJson || errText);
+          alert(`Gagal menyimpan data gudang ke server: ${errText}`);
+          return;
+        }
+        if (Array.isArray(resJson.looSTData) && Array.isArray(resJson.looLTData)) {
           // Sinkronkan hasil merge otoritatif server (terutama saat upload parsial Pipa/LOO lintas snapshot)
           setLooSTData(resJson.looSTData);
           setLooLTData(resJson.looLTData);
@@ -1069,6 +1073,36 @@ export default function Home() {
             auditSLocData: newState.auditSLocData,
           }),
         });
+      }
+
+      // Jika data Progres NC & Repair diunggah, kirim terpisah per chunk agar aman dari limit payload 4.5MB Vercel
+      if (hasProgressNC && newState.ncProgressData && newState.ncProgressData.length > 0) {
+        const NC_CHUNK_SIZE = 1000;
+        const totalChunks = Math.ceil(newState.ncProgressData.length / NC_CHUNK_SIZE);
+        for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+          const chunk = newState.ncProgressData.slice(
+            chunkIndex * NC_CHUNK_SIZE,
+            (chunkIndex + 1) * NC_CHUNK_SIZE
+          );
+          const ncRes = await fetch('/api/warehouse?module=nc_progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              snapshotKey,
+              lastUpdated: nowStr,
+              targetDate: newState.targetDate,
+              chunkIndex,
+              totalChunks,
+              ncProgressData: chunk,
+            }),
+          });
+          const ncJson = await ncRes.json().catch(() => null);
+          if (!ncRes.ok || !ncJson?.success) {
+            const errText = ncJson?.error || `HTTP ${ncRes.status}`;
+            alert(`Gagal menyimpan data Progres NC & Repair ke server (bagian ${chunkIndex + 1}/${totalChunks}): ${errText}`);
+            return;
+          }
+        }
       }
 
       // Jika file Produktivitas MB51 baru diunggah, simpan ke endpoint /api/productivity
@@ -1110,8 +1144,8 @@ export default function Home() {
       localStorage.setItem('spindo_selected_snapshot_key', snapshotKey);
     } catch {}
     try {
-      // Omit data mentah STO & Audit SLoc yang besar (4MB) dari cache LocalStorage agar tidak melebihi 5MB kuota
-      const cacheableState = { ...mergedFullState, stoData: [], auditSLocData: [] };
+      // Omit modul besar (>1MB: STO, Audit SLoc, Progres NC) dari spindo_warehouse_saved_state agar tidak melampaui kuota 5MB LocalStorage
+      const cacheableState = { ...mergedFullState, stoData: [], auditSLocData: [], ncProgressData: [] };
       localStorage.setItem('spindo_warehouse_saved_state', JSON.stringify(cacheableState));
     } catch (lsErr) {
       console.warn('LocalStorage quota exceeded (data tetap aman di server database):', lsErr);
