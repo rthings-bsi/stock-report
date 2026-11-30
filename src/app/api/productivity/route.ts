@@ -187,6 +187,41 @@ function mergeProductivityDatasets(existingDataset: any, incomingDataset: any) {
   };
 }
 
+async function persistHeadcountConfig(config: HeadcountConfig) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(HEADCOUNT_JSON_PATH, JSON.stringify(config, null, 2), 'utf-8');
+  } catch (e) {
+    console.warn('Headcount JSON write skipped (read-only/cloud):', e);
+  }
+
+  const db = getLocalDb();
+  if (db) {
+    try {
+      db.prepare(`
+        INSERT INTO productivity_data (data_key, headcount, last_updated)
+        VALUES ('current', ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(data_key) DO UPDATE SET
+          headcount = excluded.headcount,
+          last_updated = excluded.last_updated
+      `).run(JSON.stringify(config));
+    } catch (e) {
+      console.warn('SQLite save headcount warning:', e);
+    }
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase.from('productivity_data').upsert({
+      data_key: 'current',
+      headcount: config,
+      last_updated: new Date().toISOString(),
+    }, { onConflict: 'data_key' });
+    if (error) {
+      throw new Error(`Gagal menyimpan headcount ke Supabase: ${error.message || JSON.stringify(error)}`);
+    }
+  }
+}
+
 export async function GET(request: Request) {
   const auth = await requireAuth(request);
   if (!isAuthContext(auth)) return auth;
@@ -372,7 +407,7 @@ export async function POST(request: Request) {
     // 1. JSON body -> Save Headcount Config or Reset Default
     if (contentType.includes('application/json')) {
       const body = await request.json();
-      if (body.action === 'reset_headcount' || body.action === 'save_headcount') {
+      if (body.action === 'reset_headcount' || (body.action === 'save_headcount' && body.headcount)) {
         if (
           auth.user.role !== 'admin' &&
           !hasPermission(auth, 'canManageCapacity') &&
@@ -383,95 +418,24 @@ export async function POST(request: Request) {
             { status: 403 }
           );
         }
-      }
 
-      if (body.action === 'reset_headcount') {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.writeFileSync(HEADCOUNT_JSON_PATH, JSON.stringify(DEFAULT_HEADCOUNT_CONFIG, null, 2), 'utf-8');
+        const nextConfig: HeadcountConfig =
+          body.action === 'reset_headcount'
+            ? DEFAULT_HEADCOUNT_CONFIG
+            : {
+                defaultManpower: {
+                  ...DEFAULT_HEADCOUNT_CONFIG.defaultManpower,
+                  ...(body.headcount.defaultManpower || {}),
+                },
+                dateOverrides: Array.isArray(body.headcount.dateOverrides) ? body.headcount.dateOverrides : [],
+                thresholds: {
+                  ...DEFAULT_HEADCOUNT_CONFIG.thresholds,
+                  ...(body.headcount.thresholds || {}),
+                },
+              };
 
-        // Simpan ke SQLite
-        const db = getLocalDb();
-        if (db) {
-          try {
-            db.prepare(`
-              INSERT INTO productivity_data (data_key, headcount, last_updated)
-              VALUES ('current', ?, CURRENT_TIMESTAMP)
-              ON CONFLICT(data_key) DO UPDATE SET
-                headcount = excluded.headcount,
-                last_updated = excluded.last_updated
-            `).run(JSON.stringify(DEFAULT_HEADCOUNT_CONFIG));
-          } catch (e) {
-            console.warn('SQLite reset headcount warning:', e);
-          }
-        }
-
-        // Simpan ke Supabase
-        if (isSupabaseConfigured && supabase) {
-          try {
-            await supabase.from('productivity_data').upsert({
-              data_key: 'current',
-              headcount: DEFAULT_HEADCOUNT_CONFIG,
-              last_updated: new Date().toISOString(),
-            }, { onConflict: 'data_key' });
-          } catch (e) {
-            console.warn('Supabase reset headcount warning:', e);
-          }
-        }
-
-        return NextResponse.json({
-          success: true,
-          headcount: DEFAULT_HEADCOUNT_CONFIG,
-        });
-      }
-
-      if (body.action === 'save_headcount' && body.headcount) {
-        const nextConfig: HeadcountConfig = {
-          defaultManpower: {
-            ...DEFAULT_HEADCOUNT_CONFIG.defaultManpower,
-            ...(body.headcount.defaultManpower || {}),
-          },
-          dateOverrides: Array.isArray(body.headcount.dateOverrides) ? body.headcount.dateOverrides : [],
-          thresholds: {
-            ...DEFAULT_HEADCOUNT_CONFIG.thresholds,
-            ...(body.headcount.thresholds || {}),
-          },
-        };
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        fs.writeFileSync(HEADCOUNT_JSON_PATH, JSON.stringify(nextConfig, null, 2), 'utf-8');
-
-        // Simpan ke SQLite
-        const db = getLocalDb();
-        if (db) {
-          try {
-            db.prepare(`
-              INSERT INTO productivity_data (data_key, headcount, last_updated)
-              VALUES ('current', ?, CURRENT_TIMESTAMP)
-              ON CONFLICT(data_key) DO UPDATE SET
-                headcount = excluded.headcount,
-                last_updated = excluded.last_updated
-            `).run(JSON.stringify(nextConfig));
-          } catch (e) {
-            console.warn('SQLite save headcount warning:', e);
-          }
-        }
-
-        // Simpan ke Supabase
-        if (isSupabaseConfigured && supabase) {
-          try {
-            await supabase.from('productivity_data').upsert({
-              data_key: 'current',
-              headcount: nextConfig,
-              last_updated: new Date().toISOString(),
-            }, { onConflict: 'data_key' });
-          } catch (e) {
-            console.warn('Supabase save headcount warning:', e);
-          }
-        }
-
-        return NextResponse.json({
-          success: true,
-          headcount: nextConfig,
-        });
+        await persistHeadcountConfig(nextConfig);
+        return NextResponse.json({ success: true, headcount: nextConfig });
       }
 
       if (body.action === 'save_dataset' || body.dataset) {
@@ -731,7 +695,9 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: 'Terjadi kesalahan saat memproses data SAP MB51. Silakan periksa format file.',
+        error: contentType.includes('application/json')
+          ? (err?.message || 'Terjadi kesalahan saat menyimpan data produktivitas.')
+          : 'Terjadi kesalahan saat memproses data SAP MB51. Silakan periksa format file.',
       },
       { status: 500 }
     );

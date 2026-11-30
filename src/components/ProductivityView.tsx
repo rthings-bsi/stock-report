@@ -872,11 +872,14 @@ export default function ProductivityView({
         body: JSON.stringify({ action: 'reset_headcount' }),
       });
       const json = await res.json();
-      if (res.ok && json.success) {
-        setHeadcount(json.headcount);
-        setDraftHeadcount(JSON.parse(JSON.stringify(json.headcount)));
-        showToast('Headcount dikembalikan ke standar default');
+      if (!res.ok || !json.success) {
+        throw new Error(json?.error || 'Gagal mereset headcount');
       }
+      setHeadcount(json.headcount);
+      setDraftHeadcount(JSON.parse(JSON.stringify(json.headcount)));
+      showToast('Headcount dikembalikan ke standar default');
+    } catch (err: any) {
+      alert(err?.message || 'Gagal mereset headcount');
     } finally {
       setSavingHeadcount(false);
     }
