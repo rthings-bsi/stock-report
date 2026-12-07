@@ -288,7 +288,7 @@ export function formatDate(val: unknown): string {
   if (typeof val === 'number') {
     // Excel serial date (e.g. 45627 = ~2024-12-01)
     if (val > 30000 && val < 60000) {
-      const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
+      const dt = new Date(Math.round((Math.floor(val) - 25569) * 86400 * 1000));
       if (!isNaN(dt.getTime())) {
         return fmtYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
       }
@@ -297,6 +297,17 @@ export function formatDate(val: unknown): string {
 
   const s = String(val).trim();
   if (!s || s.startsWith('#')) return '';
+
+  // Numeric-string Excel serial date (mis. '46363' atau '46363.25')
+  if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+    const num = parseFloat(s);
+    if (num > 30000 && num < 60000) {
+      const dt = new Date(Math.round((Math.floor(num) - 25569) * 86400 * 1000));
+      if (!isNaN(dt.getTime())) {
+        return fmtYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+      }
+    }
+  }
 
   // YYYY-MM-DD (termasuk dengan jam ISO di belakangnya)
   const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\b/);
@@ -778,7 +789,7 @@ export function parseMB51File(
         }
       }
 
-      if (hour !== null && isMvtValid && (mk === '1. Penerimaan' || mk === '2. Pengeluaran')) {
+      if (dMode === 'tanggal_kerja' && hour !== null && isMvtValid && (mk === '1. Penerimaan' || mk === '2. Pengeluaran')) {
         const hKey = `${dMode}_${dStr}_${sh}_${hour}_${gd}`;
         if (!hourlyBuckets[hKey]) {
           hourlyBuckets[hKey] = {
@@ -859,4 +870,64 @@ export function parseMB51File(
     records,
     hourlyRecords,
   };
+}
+
+function getUtf8ByteLength(text: string): number {
+  return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : text.length;
+}
+
+/**
+ * Memecah MB51Dataset per grup tanggal agar request POST /api/productivity selalu aman di bawah limit payload Vercel (4.5 MB).
+ */
+export function splitMB51DatasetChunks(dataset: MB51Dataset, maxBytes = 2_800_000): MB51Dataset[] {
+  if (!dataset || !Array.isArray(dataset.records) || dataset.records.length === 0) {
+    return [dataset];
+  }
+  if (getUtf8ByteLength(JSON.stringify(dataset)) <= maxBytes) {
+    return [dataset];
+  }
+
+  const dateSet = new Set<string>();
+  for (const r of dataset.records) {
+    if (r.tanggal) dateSet.add(r.tanggal);
+  }
+  for (const h of dataset.hourlyRecords || []) {
+    if (h.tanggal) dateSet.add(h.tanggal);
+  }
+  const allDates = Array.from(dateSet).sort();
+  if (allDates.length === 0) return [dataset];
+
+  const buildSubDataset = (dateSlice: string[], isFirst: boolean): MB51Dataset => {
+    const sliceSet = new Set(dateSlice);
+    const subRecords = dataset.records.filter((r) => sliceSet.has(r.tanggal));
+    const subHourly = (dataset.hourlyRecords || []).filter((h) => sliceSet.has(h.tanggal));
+    const deriveDates = (mode: DateMode) =>
+      Array.from(new Set(subRecords.filter((r) => r.dateMode === mode && r.tanggal).map((r) => r.tanggal))).sort();
+    return {
+      sourceFile: dataset.sourceFile,
+      lastUpdated: dataset.lastUpdated,
+      totalRowsRead: isFirst ? dataset.totalRowsRead : 0,
+      postingDates: deriveDates('posting_date'),
+      tanggalKerjaDates: deriveDates('tanggal_kerja'),
+      records: subRecords,
+      hourlyRecords: subHourly,
+    };
+  };
+
+  const chunks: MB51Dataset[] = [];
+  let cursor = 0;
+  while (cursor < allDates.length) {
+    let step = Math.min(10, allDates.length - cursor);
+    let candidate = buildSubDataset(allDates.slice(cursor, cursor + step), chunks.length === 0);
+    while (step > 1 && getUtf8ByteLength(JSON.stringify(candidate)) > maxBytes) {
+      step = Math.max(1, Math.floor(step / 2));
+      candidate = buildSubDataset(allDates.slice(cursor, cursor + step), chunks.length === 0);
+    }
+    if (candidate.records.length > 0 || candidate.hourlyRecords.length > 0) {
+      chunks.push(candidate);
+    }
+    cursor += step;
+  }
+
+  return chunks.length > 0 ? chunks : [dataset];
 }

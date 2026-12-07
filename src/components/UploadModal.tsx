@@ -440,21 +440,43 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         }
 
         // 2. Ekstraksi Data Produktivitas Tenaga Kerja Gudang (Shift & HandHeld)
-        if (canUploadProductivity && mb51RawMatrix.length > 0) {
+        let prodFailReason: string | null = null;
+        if (canUploadProductivity) {
+          const tryParseProductivity = (matrix: unknown[][]) => {
+            if (!matrix || matrix.length === 0) return null;
+            const res = parseMB51File(matrix, mb51File.name, targetDate);
+            return res && res.records.length > 0 ? res : null;
+          };
+
+          let parsedMB51 = null;
           try {
-            const parsedMB51 = parseMB51File(mb51RawMatrix, mb51File.name, targetDate);
-            if (parsedMB51 && parsedMB51.records.length > 0) {
-              parsedResult.productivityData = parsedMB51;
-              uploadedCategories.push('productivity');
-              hasExtractedAny = true;
+            parsedMB51 = tryParseProductivity(mb51RawMatrix);
+          } catch (e1: unknown) {
+            prodFailReason = e1 instanceof Error ? e1.message : String(e1);
+          }
+
+          if (!parsedMB51) {
+            try {
+              const fallbackMatrix = await readExcelFileRawMatrix(mb51File);
+              parsedMB51 = tryParseProductivity(fallbackMatrix);
+              if (parsedMB51) prodFailReason = null;
+            } catch (e2: unknown) {
+              prodFailReason = prodFailReason || (e2 instanceof Error ? e2.message : String(e2));
             }
-          } catch (prodErr: unknown) {
-            console.warn('Produktivitas MB51 tidak terdeteksi pada file:', prodErr);
+          }
+
+          if (parsedMB51) {
+            parsedResult.productivityData = parsedMB51;
+            uploadedCategories.push('productivity');
+            hasExtractedAny = true;
+          } else {
+            console.warn('Produktivitas MB51 tidak terdeteksi pada file:', prodFailReason || '0 record valid');
           }
         }
 
         if (!hasExtractedAny) {
-          throw new Error(`File SAP MB51 (${mb51File.name}) tidak memuat transaksi valid untuk Progres NC maupun Produktivitas Gudang.`);
+          const detail = prodFailReason ? ` Detail: ${prodFailReason}` : '';
+          throw new Error(`File SAP MB51 (${mb51File.name}) tidak memuat transaksi valid untuk Progres NC maupun Produktivitas Gudang.${detail}`);
         }
       }
 

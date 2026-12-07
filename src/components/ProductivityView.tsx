@@ -39,7 +39,7 @@ import {
   BANNER_GLASS_BTN,
 } from './MenuBanner';
 import { readExcelFileRawMatrix } from '@/lib/parser';
-import { parseMB51File } from '@/lib/parseMB51';
+import { parseMB51File, splitMB51DatasetChunks } from '@/lib/parseMB51';
 import { sanitizeFormulaValue } from '@/lib/sanitizeFormula';
 import type {
   ShiftName,
@@ -292,7 +292,7 @@ export default function ProductivityView({
   useEffect(() => {
     if (prevActiveDateRef.current !== activeDate) {
       prevActiveDateRef.current = activeDate;
-      if (Date.now() - manualPickTsRef.current < 3000 && !availableDates.includes(activeDate || '')) {
+      if (Date.now() - manualPickTsRef.current < 3000) {
         return;
       }
       if (activeDate && activeDate !== 'latest') {
@@ -317,7 +317,7 @@ export default function ProductivityView({
           setHeadcount(json.headcount);
           const dates = deriveAvailableDates(json.dataset);
           if (dates.length) {
-            if (activeDate && activeDate !== 'latest' && dates.includes(activeDate)) {
+            if (refreshTrigger === 0 && activeDate && activeDate !== 'latest' && dates.includes(activeDate)) {
               setSelectedDate(activeDate);
             } else {
               setSelectedDate(dates[dates.length - 1]);
@@ -896,34 +896,46 @@ export default function ProductivityView({
         throw new Error(`File "${file.name}" tidak memuat baris transaksi MB51 yang valid.`);
       }
 
-      const res = await fetch('/api/productivity', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'save_dataset',
-          dataset: parsedDataset,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success || String(json?.persisted?.supabase || '').startsWith('error:')) {
-        throw new Error(json?.error || json?.persisted?.supabase || 'Gagal memproses file MB51');
-      }
-      setDataset(json.dataset);
-      const dates: string[] =
-        json.dataset?.tanggalKerjaDates?.length
-          ? json.dataset.tanggalKerjaDates
-          : json.dataset?.postingDates || [];
-      const isSingleDaySapSplit =
-        (json.dataset?.postingDates?.length || 0) === 1 && (json.dataset?.tanggalKerjaDates?.length || 0) > 1;
-      if (dates.length) {
-        if (activeDate && activeDate !== 'latest') {
-          handleDateSelect(activeDate);
-        } else {
-          handleDateSelect(isSingleDaySapSplit ? 'ALL' : dates[dates.length - 1]);
+      const chunks = splitMB51DatasetChunks(parsedDataset);
+      let lastJson: any = null;
+      for (let i = 0; i < chunks.length; i++) {
+        const res = await fetch('/api/productivity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save_dataset',
+            dataset: chunks[i],
+            minimalResponse: i < chunks.length - 1,
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success || String(json?.persisted?.supabase || '').startsWith('error:')) {
+          throw new Error(json?.error || json?.persisted?.supabase || `Gagal memproses file MB51 (HTTP ${res.status})`);
         }
+        lastJson = json;
+      }
+      const finalDataset = lastJson?.dataset;
+      if (finalDataset) {
+        setDataset(finalDataset);
+      }
+      const uploadedDates: string[] =
+        parsedDataset.tanggalKerjaDates?.length
+          ? parsedDataset.tanggalKerjaDates
+          : parsedDataset.postingDates || [];
+      const serverDates: string[] =
+        finalDataset?.tanggalKerjaDates?.length
+          ? finalDataset.tanggalKerjaDates
+          : finalDataset?.postingDates || [];
+      const isSingleDaySapSplit =
+        (parsedDataset.postingDates?.length || 0) === 1 && (parsedDataset.tanggalKerjaDates?.length || 0) > 1;
+      const latestUploadedDate = uploadedDates[uploadedDates.length - 1] || serverDates[serverDates.length - 1];
+      if (isSingleDaySapSplit) {
+        handleDateSelect('ALL');
+      } else if (latestUploadedDate) {
+        handleDateSelect(latestUploadedDate);
       }
       setShowUploadModal(false);
-      showToast(`Berhasil memuat ${json.dataset.totalRowsRead.toLocaleString('id-ID')} baris transaksi MB51`);
+      showToast(`Berhasil memuat ${(finalDataset?.totalRowsRead ?? parsedDataset.totalRowsRead).toLocaleString('id-ID')} baris transaksi MB51`);
     } catch (err: any) {
       setUploadError(err?.message || 'Gagal mengunggah file MB51');
     } finally {

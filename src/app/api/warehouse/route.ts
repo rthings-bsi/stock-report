@@ -1506,6 +1506,16 @@ export async function POST(request: Request) {
 
     // 3. SINKRONKAN KE SUPABASE (Primary ke tabel ternormalisasi, secondary legacy secara concurrent)
     let supabaseSaved = false;
+    let normErrMsg: string | null = null;
+    const isMissingTableErr = (err: unknown): boolean => {
+      const code = String((err as any)?.code || '');
+      const msg = String((err as any)?.message || err || '').toLowerCase();
+      return (
+        code === '42P01' ||
+        (msg.includes('relation') && msg.includes('does not exist')) ||
+        msg.includes('could not find the table')
+      );
+    };
     if (isSupabaseConfigured && supabase) {
       try {
         const normPromise = saveNormalizedSnapshotToSupabase(supabase, {
@@ -1582,15 +1592,23 @@ export async function POST(request: Request) {
         })();
 
         const [normRes, legRes] = await Promise.allSettled([normPromise, legacyPromise]);
-        if (normRes.status === 'fulfilled' || legRes.status === 'fulfilled') {
+        if (normRes.status === 'fulfilled') {
           supabaseSaved = true;
         } else {
-          console.warn('Supabase sync warnings:', {
-            norm: normRes.status === 'rejected' ? normRes.reason : null,
-            legacy: legRes.status === 'rejected' ? legRes.reason : null,
-          });
+          const reason = normRes.reason;
+          normErrMsg = (reason as any)?.message || String(reason);
+          console.error('Supabase normalized sync error:', reason);
+          if (isMissingTableErr(reason) && legRes.status === 'fulfilled') {
+            supabaseSaved = true;
+          } else {
+            console.warn('Supabase sync warnings:', {
+              norm: reason,
+              legacy: legRes.status === 'rejected' ? legRes.reason : 'legacy ok only',
+            });
+          }
         }
       } catch (cloudErr) {
+        normErrMsg = cloudErr instanceof Error ? cloudErr.message : String(cloudErr);
         console.warn('Supabase sync network error (data tetap aman di SQLite):', cloudErr);
       }
     }
@@ -1602,7 +1620,12 @@ export async function POST(request: Request) {
 
     if (!sqliteSaved && !supabaseSaved && isSupabaseConfigured) {
       return NextResponse.json(
-        { success: false, error: 'Gagal menyimpan snapshot ke database Supabase.' },
+        {
+          success: false,
+          error: normErrMsg
+            ? `Gagal menyimpan ke tabel ternormalisasi Supabase: ${normErrMsg}`
+            : 'Gagal menyimpan snapshot ke database Supabase.',
+        },
         { status: 500 }
       );
     }

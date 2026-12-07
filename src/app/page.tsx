@@ -54,6 +54,7 @@ import { PackagingBufferSettingsView } from '@/components/PackagingBufferSetting
 import { PACKAGING_CUSTOMER_BOX_MASTER } from '@/lib/packagingMaster';
 import { sanitizeMaterialCodeItems } from '@/lib/materialCode';
 import { mergeLooAndPipeStock } from '@/lib/looMerge';
+import { splitMB51DatasetChunks } from '@/lib/parseMB51';
 import { UserManagementView } from '@/components/UserManagementView';
 import { CapacitySettingsView } from '@/components/CapacitySettingsView';
 import WeeklyAnalyticsView from '@/components/WeeklyAnalyticsView';
@@ -1014,6 +1015,7 @@ export default function Home() {
     };
 
     // 1. Simpan ke database server (Prioritas utama)
+    const syncErrors: string[] = [];
     try {
       // Pisahkan modul besar (STO, Audit SLoc, Progres NC, Produktivitas) agar main warehouse POST tidak melampaui limit payload Vercel (4.5 MB)
       const { stoData: _, auditSLocData: __, ncProgressData: ___, ...mainPostState } = mergedFullState;
@@ -1035,10 +1037,8 @@ export default function Home() {
         if (!res.ok || !resJson?.success) {
           const errText = resJson?.error || `HTTP ${res.status}`;
           console.error('Server save error:', resJson || errText);
-          alert(`Gagal menyimpan data gudang ke server: ${errText}`);
-          return;
-        }
-        if (Array.isArray(resJson.looSTData) && Array.isArray(resJson.looLTData)) {
+          syncErrors.push(`Gagal menyimpan data gudang ke server: ${errText}`);
+        } else if (Array.isArray(resJson.looSTData) && Array.isArray(resJson.looLTData)) {
           // Sinkronkan hasil merge otoritatif server (terutama saat upload parsial Pipa/LOO lintas snapshot)
           setLooSTData(resJson.looSTData);
           setLooLTData(resJson.looLTData);
@@ -1099,28 +1099,38 @@ export default function Home() {
           const ncJson = await ncRes.json().catch(() => null);
           if (!ncRes.ok || !ncJson?.success) {
             const errText = ncJson?.error || `HTTP ${ncRes.status}`;
-            alert(`Gagal menyimpan data Progres NC & Repair ke server (bagian ${chunkIndex + 1}/${totalChunks}): ${errText}`);
-            return;
+            syncErrors.push(`Gagal menyimpan data Progres NC & Repair ke server (bagian ${chunkIndex + 1}/${totalChunks}): ${errText}`);
+            break;
           }
         }
       }
 
-      // Jika file Produktivitas MB51 baru diunggah, simpan ke endpoint /api/productivity
+      // Jika file Produktivitas MB51 baru diunggah, simpan ke endpoint /api/productivity per chunk (<4.5MB Vercel)
       if (hasProductivity && newState.productivityData) {
-        const prodRes = await fetch('/api/productivity', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'save_dataset',
-            dataset: newState.productivityData,
-            targetDate: newState.targetDate,
-          }),
-        });
-        const prodJson = await prodRes.json().catch(() => null);
-        if (!prodRes.ok || !prodJson?.success) {
-          const errText = prodJson?.error || `HTTP ${prodRes.status}`;
-          alert(`Data Gudang tersimpan, namun Produktivitas MB51 gagal disimpan ke server: ${errText}`);
-        } else {
+        const prodChunks = splitMB51DatasetChunks(newState.productivityData);
+        let prodOk = true;
+        for (let idx = 0; idx < prodChunks.length; idx++) {
+          const prodRes = await fetch('/api/productivity', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'save_dataset',
+              dataset: prodChunks[idx],
+              targetDate: newState.targetDate,
+              minimalResponse: true,
+            }),
+          });
+          const prodJson = await prodRes.json().catch(() => null);
+          if (!prodRes.ok || !prodJson?.success || String(prodJson?.persisted?.supabase || '').startsWith('error:')) {
+            const errText = prodJson?.error || prodJson?.persisted?.supabase || `HTTP ${prodRes.status}`;
+            syncErrors.push(
+              `Produktivitas MB51 gagal disimpan ke server${prodChunks.length > 1 ? ` (bagian ${idx + 1}/${prodChunks.length})` : ''}: ${errText}`
+            );
+            prodOk = false;
+            break;
+          }
+        }
+        if (prodOk) {
           setProductivityRefreshKey((prev) => prev + 1);
         }
       }
@@ -1133,10 +1143,16 @@ export default function Home() {
         });
       }
 
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
+      if (syncErrors.length > 0) {
+        alert(syncErrors.join('\n'));
+      } else {
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 3000);
+      }
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       console.error('Failed to sync uploaded data to server:', err);
+      alert(`Gagal menyinkronkan data upload ke server: ${errMsg}`);
     }
 
     // 2. Cache snapshot key dan state ke LocalStorage (Diisolasi agar aman dari QuotaExceededError)

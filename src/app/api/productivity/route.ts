@@ -117,7 +117,9 @@ function sanitizeProductivityDataset(dataset: any) {
 
   const records = dataset.records.filter((r: any) => !String(r.tanggal || '').startsWith('2025'));
   const hourlyRecords = Array.isArray(dataset.hourlyRecords)
-    ? dataset.hourlyRecords.filter((h: any) => !String(h.tanggal || '').startsWith('2025'))
+    ? dataset.hourlyRecords.filter(
+        (h: any) => h.dateMode === 'tanggal_kerja' && !String(h.tanggal || '').startsWith('2025')
+      )
     : [];
 
   const deriveDates = (mode: 'posting_date' | 'tanggal_kerja', existingList: unknown) => {
@@ -166,8 +168,12 @@ function mergeProductivityDatasets(existingDataset: any, incomingDataset: any) {
   );
   mergedRecords.push(...incomingDataset.records.filter((r: any) => !String(r.tanggal || '').startsWith('2025')));
 
-  const existingHourly = Array.isArray(existingDataset.hourlyRecords) ? existingDataset.hourlyRecords : [];
-  const incomingHourly = Array.isArray(incomingDataset.hourlyRecords) ? incomingDataset.hourlyRecords : [];
+  const existingHourly = (Array.isArray(existingDataset.hourlyRecords) ? existingDataset.hourlyRecords : []).filter(
+    (hb: any) => hb.dateMode === 'tanggal_kerja'
+  );
+  const incomingHourly = (Array.isArray(incomingDataset.hourlyRecords) ? incomingDataset.hourlyRecords : []).filter(
+    (hb: any) => hb.dateMode === 'tanggal_kerja'
+  );
   const mergedHourly = existingHourly.filter(
     (hb: any) => !incomingKeys.has(`${hb.dateMode || ''}|${hb.tanggal}`) && !String(hb.tanggal || '').startsWith('2025')
   );
@@ -538,13 +544,25 @@ export async function POST(request: Request) {
           );
         }
 
+        const persisted = {
+          supabase: isSupabaseConfigured ? 'saved' : 'not_configured',
+          sqlite: db ? 'saved' : 'skipped',
+        };
+
+        if (body.minimalResponse === true) {
+          return NextResponse.json({
+            success: true,
+            totalRowsRead: finalDataset.totalRowsRead,
+            postingDates: finalDataset.postingDates,
+            tanggalKerjaDates: finalDataset.tanggalKerjaDates,
+            persisted,
+          });
+        }
+
         return NextResponse.json({
           success: true,
           dataset: finalDataset,
-          persisted: {
-            supabase: isSupabaseConfigured ? 'saved' : 'not_configured',
-            sqlite: db ? 'saved' : 'skipped',
-          },
+          persisted,
         });
       }
 

@@ -4,6 +4,31 @@ import { normalizeWildcardMaterialCode } from './materialCode';
 // Chunk size for bulk inserts to avoid HTTP payload limits in PostgREST
 const CHUNK_SIZE = 400;
 
+function clampNumeric(val: unknown, maxAbs: number, decimals = 2): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0;
+  const clamped = Math.max(-maxAbs, Math.min(maxAbs, num));
+  const factor = 10 ** decimals;
+  return Math.round(clamped * factor) / factor;
+}
+
+const safeNum62 = (v: unknown) => clampNumeric(v, 9999.99, 2);
+const safeNum102 = (v: unknown) => clampNumeric(v, 99999999.99, 2);
+const safeNum122 = (v: unknown) => clampNumeric(v, 9999999999.99, 2);
+const safeNum123 = (v: unknown) => clampNumeric(v, 999999999.999, 3);
+const safeNum142 = (v: unknown) => clampNumeric(v, 999999999999.99, 2);
+
+function safeInt(v: unknown): number {
+  const num = Math.round(Number(v));
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(-2147483648, Math.min(2147483647, num));
+}
+
+function safeNullableInt(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  return safeInt(v);
+}
+
 async function chunkInsert(supabase: SupabaseClient, table: string, rows: any[]) {
   if (!rows || rows.length === 0) return;
   const chunks: any[][] = [];
@@ -335,6 +360,20 @@ export async function getNormalizedSnapshotFromSupabase(
   const looSTData: any[] = [];
   const looLTData: any[] = [];
   for (const r of looDataRows) {
+    const primeTon = Number(r.prime_ton) || 0;
+    const totalStockTon = Number(r.total_stock_ton) || 0;
+    const looTon = Number(r.loo_ton) || 0;
+    const rawPersen = Number(r.persen_fulfillment) || 0;
+    const rawPrimePct = Number(r.prime_fulfillment) || 0;
+    const persenFulfillment =
+      rawPersen >= 9999.99 && looTon > 0
+        ? Number(((totalStockTon / looTon) * 100).toFixed(1))
+        : rawPersen;
+    const primeFulfillment =
+      rawPrimePct >= 9999.99 && looTon > 0
+        ? Number(((primeTon / looTon) * 100).toFixed(1))
+        : rawPrimePct;
+
     const item = {
       no: r.no_urut,
       gudang: r.gudang,
@@ -344,15 +383,15 @@ export async function getNormalizedSnapshotFromSupabase(
       kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
       type: r.material_type,
       grade: r.grade,
-      primeTon: Number(r.prime_ton) || 0,
+      primeTon,
       gradeCTon: Number(r.grade_c_ton) || 0,
       gradeETon: Number(r.grade_e_ton) || 0,
       fgTon: Number(r.fg_ton) || 0,
       wipTon: Number(r.wip_ton) || 0,
-      totalStockTon: Number(r.total_stock_ton) || 0,
-      looTon: Number(r.loo_ton) || 0,
-      persenFulfillment: Number(r.persen_fulfillment) || 0,
-      primeFulfillment: Number(r.prime_fulfillment) || 0,
+      totalStockTon,
+      looTon,
+      persenFulfillment,
+      primeFulfillment,
       fgQty: Number(r.fg_qty) || 0,
       wipQty: Number(r.wip_qty) || 0,
       totalQty: Number(r.total_qty) || 0,
@@ -363,6 +402,50 @@ export async function getNormalizedSnapshotFromSupabase(
       looSTData.push(item);
     } else {
       looLTData.push(item);
+    }
+  }
+
+  // Same-snapshot legacy recovery: jika loo_items kosong atau hanya terisi separuh akibat kegagalan tulis sebelumnya,
+  // pulihkan langsung dari warehouse_snapshots milik snapshotKey yang sama (bukan fallback mundur ke snapshot lama).
+  const rawLooRows = looRes.data || [];
+  const rawHasST = rawLooRows.some((r: any) => r.loo_type === 'ST');
+  const rawHasLT = rawLooRows.some((r: any) => r.loo_type === 'LT');
+  if (rawLooRows.length === 0 || !rawHasST || !rawHasLT) {
+    try {
+      const { data: legSnap } = await supabase
+        .from('warehouse_snapshots')
+        .select('loo_st_data, loo_lt_data')
+        .eq('snapshot_key', snapshotKey)
+        .maybeSingle();
+      if (legSnap) {
+        const parseArr = (v: any) => {
+          if (Array.isArray(v)) return v;
+          if (typeof v === 'string') {
+            try {
+              const p = JSON.parse(v);
+              return Array.isArray(p) ? p : [];
+            } catch {
+              return [];
+            }
+          }
+          return [];
+        };
+        const normArr = (arr: any[]) =>
+          arr.map((it: any) => ({
+            ...it,
+            kodeMaterial: normalizeWildcardMaterialCode(it?.kodeMaterial || ''),
+          }));
+        const legST = normArr(parseArr(legSnap.loo_st_data));
+        const legLT = normArr(parseArr(legSnap.loo_lt_data));
+        if (legST.length + legLT.length > 0 && (rawLooRows.length === 0 || legST.length + legLT.length > rawLooRows.length)) {
+          looSTData.length = 0;
+          looSTData.push(...legST);
+          looLTData.length = 0;
+          looLTData.push(...legLT);
+        }
+      }
+    } catch (e) {
+      console.warn('[Supabase Normalized] Legacy LOO recovery failed:', e);
     }
   }
 
@@ -517,9 +600,9 @@ function mapNcProgressInsertRow(snapshotKey: string, np: any) {
     material: np.material || '',
     material_description: np.materialDescription || '',
     batch: np.batch || '',
-    qty_in_un_of_entry: np.qtyInUnOfEntry || 0,
-    quantity: np.quantity || 0,
-    amount_in_lc: np.amountInLC || 0,
+    qty_in_un_of_entry: safeNum122(np.qtyInUnOfEntry),
+    quantity: safeNum122(np.quantity),
+    amount_in_lc: safeNum142(np.amountInLC),
     document_header_text: np.documentHeaderText || '',
     material_document: np.materialDocument || '',
     material_doc_item: np.materialDocItem || '',
@@ -530,8 +613,8 @@ function mapNcProgressInsertRow(snapshotKey: string, np: any) {
     unloading_point: np.unloadingPoint || '',
     sales_order: np.salesOrder || '',
     sales_order_item: np.salesOrderItem || '',
-    kg_gi: np.kgGI || 0,
-    kg_gr: np.kgGR || 0,
+    kg_gi: safeNum122(np.kgGI),
+    kg_gr: safeNum122(np.kgGR),
     transaction_type: np.transactionType || '',
     ncr_number: np.ncrNumber || '',
     problem_remark: np.problemRemark || '',
@@ -562,6 +645,35 @@ export async function saveNormalizedNcProgressChunkToSupabase(
     const rows = items.map((np) => mapNcProgressInsertRow(snapshotKey, np));
     await chunkInsert(supabase, 'nc_progress', rows);
   }
+}
+
+function mapLooInsertRow(snapshotKey: string, looType: 'ST' | 'LT', l: any) {
+  return {
+    snapshot_key: snapshotKey,
+    loo_type: looType,
+    no_urut: safeNullableInt(l.no),
+    gudang: l.gudang || '',
+    gudangs: l.gudangs || [],
+    customer: l.customer || '',
+    ukuran: l.ukuran || '',
+    kode_material: l.kodeMaterial || '',
+    material_type: l.type || '',
+    grade: l.grade || '',
+    prime_ton: safeNum122(l.primeTon),
+    grade_c_ton: safeNum122(l.gradeCTon),
+    grade_e_ton: safeNum122(l.gradeETon),
+    fg_ton: safeNum122(l.fgTon),
+    wip_ton: safeNum122(l.wipTon),
+    total_stock_ton: safeNum122(l.totalStockTon),
+    loo_ton: safeNum122(l.looTon),
+    persen_fulfillment: safeNum62(l.persenFulfillment),
+    prime_fulfillment: safeNum62(l.primeFulfillment),
+    fg_qty: safeInt(l.fgQty),
+    wip_qty: safeInt(l.wipQty),
+    total_qty: safeInt(l.totalQty),
+    loo_qty: safeInt(l.looQty),
+    gudang_breakdown: l.gudangBreakdown || {},
+  };
 }
 
 export async function saveNormalizedSnapshotToSupabase(
@@ -602,17 +714,17 @@ export async function saveNormalizedSnapshotToSupabase(
       const rows = data.pipeCapacities!.map((p: any) => ({
         snapshot_key: snapshotKey,
         gudang: p.gudang || '',
-        kapasitas: p.kapasitas || 0,
-        stock: p.stock || 0,
-        persen_terisi: p.persenTerisi || 0,
-        selisih: p.selisih || 0,
-        wip_lt: p.wipLt || 0,
-        fg_lt: p.fgLt || 0,
-        wip_st: p.wipSt || 0,
-        fg_st: p.fgSt || 0,
-        customer_stock: p.customerStock || 0,
-        free_stock: p.freeStock || 0,
-        persen_free_stock: p.persenFreeStock || 0,
+        kapasitas: safeNum122(p.kapasitas),
+        stock: safeNum122(p.stock),
+        persen_terisi: safeNum62(p.persenTerisi),
+        selisih: safeNum122(p.selisih),
+        wip_lt: safeNum122(p.wipLt),
+        fg_lt: safeNum122(p.fgLt),
+        wip_st: safeNum122(p.wipSt),
+        fg_st: safeNum122(p.fgSt),
+        customer_stock: safeNum122(p.customerStock),
+        free_stock: safeNum122(p.freeStock),
+        persen_free_stock: safeNum62(p.persenFreeStock),
       }));
       await chunkInsert(supabase, 'pipe_capacities', rows);
     })());
@@ -625,15 +737,15 @@ export async function saveNormalizedSnapshotToSupabase(
       const rows = data.fastSlowData!.map((fs: any) => ({
         snapshot_key: snapshotKey,
         gudang: fs.gudang || '',
-        fast_ton: fs.fastTon || 0,
-        fast_persen: fs.fastPersen || 0,
-        slow_ton: fs.slowTon || 0,
-        slow_persen: fs.slowPersen || 0,
-        total_ton: fs.totalTon || 0,
-        fg_lt_slow: fs.fgLtSlow || 0,
-        fg_st_slow: fs.fgStSlow || 0,
-        wip_lt_slow: fs.wipLtSlow || 0,
-        wip_st_slow: fs.wipStSlow || 0,
+        fast_ton: safeNum122(fs.fastTon),
+        fast_persen: safeNum62(fs.fastPersen),
+        slow_ton: safeNum122(fs.slowTon),
+        slow_persen: safeNum62(fs.slowPersen),
+        total_ton: safeNum122(fs.totalTon),
+        fg_lt_slow: safeNum122(fs.fgLtSlow),
+        fg_st_slow: safeNum122(fs.fgStSlow),
+        wip_lt_slow: safeNum122(fs.wipLtSlow),
+        wip_st_slow: safeNum122(fs.wipStSlow),
         yearly_slow_ton: fs.yearlySlowTon || {},
       }));
       await chunkInsert(supabase, 'fast_slow', rows);
@@ -648,14 +760,14 @@ export async function saveNormalizedSnapshotToSupabase(
         snapshot_key: snapshotKey,
         gudang: c.gudang || '',
         area: c.area || '',
-        coil_qty: c.coilQty || 0,
-        coil_ton: c.coilTon || 0,
-        strip_qty: c.stripQty || 0,
-        strip_ton: c.stripTon || 0,
-        total_qty: c.totalQty || 0,
-        total_ton: c.totalTon || 0,
-        kapasitas: c.kapasitas || 0,
-        persen_terisi: c.persenTerisi || 0,
+        coil_qty: safeInt(c.coilQty),
+        coil_ton: safeNum122(c.coilTon),
+        strip_qty: safeInt(c.stripQty),
+        strip_ton: safeNum122(c.stripTon),
+        total_qty: safeInt(c.totalQty),
+        total_ton: safeNum122(c.totalTon),
+        kapasitas: safeNum122(c.kapasitas),
+        persen_terisi: safeNum62(c.persenTerisi),
       }));
       await chunkInsert(supabase, 'coil_strip', rows);
     })());
@@ -668,13 +780,13 @@ export async function saveNormalizedSnapshotToSupabase(
       const rows = data.ncWarehouseData!.map((n: any) => ({
         snapshot_key: snapshotKey,
         gudang: n.gudang || '',
-        prime: n.prime || 0,
-        grade_e: n.gradeE || 0,
-        grade_c: n.gradeC || 0,
-        persen_grade_e: n.persenGradeE || 0,
-        qty: n.qty ?? null,
-        qty_lt: n.qtyLt ?? null,
-        qty_st: n.qtySt ?? null,
+        prime: safeNum122(n.prime),
+        grade_e: safeNum122(n.gradeE),
+        grade_c: safeNum122(n.gradeC),
+        persen_grade_e: safeNum62(n.persenGradeE),
+        qty: safeNullableInt(n.qty),
+        qty_lt: safeNullableInt(n.qtyLt),
+        qty_st: safeNullableInt(n.qtySt),
       }));
       await chunkInsertWithOptionalColumns(supabase, 'nc_warehouse', rows, ['qty', 'qty_lt', 'qty_st']);
     })());
@@ -694,10 +806,10 @@ export async function saveNormalizedSnapshotToSupabase(
         kode_material: item.kodeMaterial || '',
         type: item.type || '',
         grade: item.grade || '',
-        fg_ton: item.fgTon || 0,
-        wip_ton: item.wipTon || 0,
-        total_ton: item.totalTon || 0,
-        qty: item.qty ?? null,
+        fg_ton: safeNum123(item.fgTon),
+        wip_ton: safeNum123(item.wipTon),
+        total_ton: safeNum123(item.totalTon),
+        qty: safeNullableInt(item.qty),
         remarks: item.remarks || '',
       }));
       await chunkInsertWithOptionalColumns(supabase, 'nc_items', rows, ['qty']);
@@ -709,72 +821,29 @@ export async function saveNormalizedSnapshotToSupabase(
   const hasLooLT = data.looLTData !== undefined && data.looLTData.length > 0;
   if (hasLooST || hasLooLT) {
     tasks.push((async () => {
-      if (hasLooST) {
-        await supabase.from('loo_items').delete().eq('snapshot_key', snapshotKey).eq('loo_type', 'ST');
-      }
-      if (hasLooLT) {
-        await supabase.from('loo_items').delete().eq('snapshot_key', snapshotKey).eq('loo_type', 'LT');
+      if (data.looSTData !== undefined && data.looLTData !== undefined) {
+        const { error: delErr } = await supabase.from('loo_items').delete().eq('snapshot_key', snapshotKey);
+        if (delErr) throw delErr;
+      } else {
+        if (hasLooST) {
+          const { error: delErr } = await supabase.from('loo_items').delete().eq('snapshot_key', snapshotKey).eq('loo_type', 'ST');
+          if (delErr) throw delErr;
+        }
+        if (hasLooLT) {
+          const { error: delErr } = await supabase.from('loo_items').delete().eq('snapshot_key', snapshotKey).eq('loo_type', 'LT');
+          if (delErr) throw delErr;
+        }
       }
 
       const looRows: any[] = [];
       if (hasLooST && data.looSTData) {
         for (const l of data.looSTData) {
-          looRows.push({
-            snapshot_key: snapshotKey,
-            loo_type: 'ST',
-            no_urut: l.no || null,
-            gudang: l.gudang || '',
-            gudangs: l.gudangs || [],
-            customer: l.customer || '',
-            ukuran: l.ukuran || '',
-            kode_material: l.kodeMaterial || '',
-            material_type: l.type || '',
-            grade: l.grade || '',
-            prime_ton: l.primeTon || 0,
-            grade_c_ton: l.gradeCTon || 0,
-            grade_e_ton: l.gradeETon || 0,
-            fg_ton: l.fgTon || 0,
-            wip_ton: l.wipTon || 0,
-            total_stock_ton: l.totalStockTon || 0,
-            loo_ton: l.looTon || 0,
-            persen_fulfillment: l.persenFulfillment || 0,
-            prime_fulfillment: l.primeFulfillment || 0,
-            fg_qty: l.fgQty || 0,
-            wip_qty: l.wipQty || 0,
-            total_qty: l.totalQty || 0,
-            loo_qty: l.looQty || 0,
-            gudang_breakdown: l.gudangBreakdown || {},
-          });
+          looRows.push(mapLooInsertRow(snapshotKey, 'ST', l));
         }
       }
       if (hasLooLT && data.looLTData) {
         for (const l of data.looLTData) {
-          looRows.push({
-            snapshot_key: snapshotKey,
-            loo_type: 'LT',
-            no_urut: l.no || null,
-            gudang: l.gudang || '',
-            gudangs: l.gudangs || [],
-            customer: l.customer || '',
-            ukuran: l.ukuran || '',
-            kode_material: l.kodeMaterial || '',
-            material_type: l.type || '',
-            grade: l.grade || '',
-            prime_ton: l.primeTon || 0,
-            grade_c_ton: l.gradeCTon || 0,
-            grade_e_ton: l.gradeETon || 0,
-            fg_ton: l.fgTon || 0,
-            wip_ton: l.wipTon || 0,
-            total_stock_ton: l.totalStockTon || 0,
-            loo_ton: l.looTon || 0,
-            persen_fulfillment: l.persenFulfillment || 0,
-            prime_fulfillment: l.primeFulfillment || 0,
-            fg_qty: l.fgQty || 0,
-            wip_qty: l.wipQty || 0,
-            total_qty: l.totalQty || 0,
-            loo_qty: l.looQty || 0,
-            gudang_breakdown: l.gudangBreakdown || {},
-          });
+          looRows.push(mapLooInsertRow(snapshotKey, 'LT', l));
         }
       }
       if (looRows.length > 0) {
@@ -797,9 +866,9 @@ export async function saveNormalizedSnapshotToSupabase(
         batch_new: u.batchNew || '',
         date_old: u.dateOld || '',
         date_new: u.dateNew || '',
-        qty_old: u.qtyOld || 0,
-        tonase_old: u.tonaseOld || 0,
-        aging_days: u.agingDays || 0,
+        qty_old: safeInt(u.qtyOld),
+        tonase_old: safeNum122(u.tonaseOld),
+        aging_days: safeInt(u.agingDays),
       }));
       await chunkInsert(supabase, 'unfifo_items', rows);
     })());
@@ -816,10 +885,10 @@ export async function saveNormalizedSnapshotToSupabase(
         specification: uc.specification || '',
         manufaktur: uc.manufaktur || '',
         batch: uc.batch || '',
-        tebal: uc.tebal || 0,
-        lebar: uc.lebar || 0,
-        qty_roll: uc.qtyRoll || 0,
-        tonase: uc.tonase || 0,
+        tebal: safeNum102(uc.tebal),
+        lebar: safeNum102(uc.lebar),
+        qty_roll: safeInt(uc.qtyRoll),
+        tonase: safeNum123(uc.tonase),
         inc_date: uc.incDate || '',
         unfifo_status: uc.unfifoStatus || '',
         issue_note: uc.issueNote || '',
@@ -840,8 +909,8 @@ export async function saveNormalizedSnapshotToSupabase(
         customer: up.customer || '',
         batch: up.batch || '',
         prod_year: up.prodYear || '',
-        qty_btg: up.qtyBtg || 0,
-        tonase: up.tonase || 0,
+        qty_btg: safeInt(up.qtyBtg),
+        tonase: safeNum123(up.tonase),
         inc_date: up.incDate || '',
         unfifo_status: up.unfifoStatus || '',
         issue_note: up.issueNote || '',
@@ -857,7 +926,7 @@ export async function saveNormalizedSnapshotToSupabase(
       const rows = data.damagedPackagingData!.map((d: any) => ({
         snapshot_key: snapshotKey,
         item_id: d.id || null,
-        no_urut: d.no || null,
+        no_urut: safeNullableInt(d.no),
         package_no: d.packageNo || '',
         serial_no: d.serialNo || '',
         plant: d.plant || '',
@@ -921,8 +990,8 @@ export async function saveNormalizedSnapshotToSupabase(
                 snapshot_key: snapshotKey,
                 gudang: gudangName,
                 customer: (item as any).customer || '',
-                qty: Math.round(Number((item as any).qty) || 0),
-                tonase: Number((item as any).tonase) || 0,
+                qty: safeInt((item as any).qty),
+                tonase: safeNum123((item as any).tonase),
               });
             }
           }
