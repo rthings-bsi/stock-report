@@ -55,6 +55,7 @@ interface MonthlyArchiveSummary {
 }
 
 interface BackupArchiveViewProps {
+  canManageBackup?: boolean;
   onDataMutated?: () => Promise<void> | void;
 }
 
@@ -67,7 +68,10 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMutated }) => {
+export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({
+  canManageBackup = true,
+  onDataMutated,
+}) => {
   const [months, setMonths] = useState<MonthlyArchiveSummary[]>([]);
   const [storageSource, setStorageSource] = useState<'supabase' | 'sqlite'>('sqlite');
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -359,6 +363,7 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
   };
 
   const handleOpenDeleteModal = (m: MonthlyArchiveSummary) => {
+    if (!canManageBackup) return;
     setDeleteTarget(m);
     setDeleteScopes({
       snapshots: m.snapshotCount > 0,
@@ -418,6 +423,7 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
   };
 
   const handleOpenRestoreModal = () => {
+    if (!canManageBackup) return;
     resetRestoreModalState();
     setShowRestoreModal(true);
   };
@@ -726,15 +732,23 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
           <HardDrive className="w-3.5 h-3.5" />
           <span>{storageSource === 'supabase' ? 'Supabase Cloud' : 'SQLite Lokal'}</span>
         </div>
-        <button
-          type="button"
-          onClick={handleOpenRestoreModal}
-          disabled={isLoading || Boolean(progress) || isRestoring}
-          className={BANNER_PRIMARY_BTN}
-        >
-          <Upload className="w-3.5 h-3.5" />
-          <span>Restore Backup</span>
-        </button>
+        {!canManageBackup && (
+          <div className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full bg-white/12 text-white/90 border border-white/25 text-xs font-bold">
+            <Download className="w-3.5 h-3.5 text-[#d0d784]" />
+            <span>Download Saja</span>
+          </div>
+        )}
+        {canManageBackup && (
+          <button
+            type="button"
+            onClick={handleOpenRestoreModal}
+            disabled={isLoading || Boolean(progress) || isRestoring}
+            className={BANNER_PRIMARY_BTN}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Restore Backup</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={fetchSummary}
@@ -967,7 +981,9 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
               Daftar Data Per Bulan
             </h2>
             <p className="text-xs text-[#787470]">
-              Download backup terlebih dahulu sebelum menghapus data bulan lama untuk menghemat database.
+              {canManageBackup
+                ? 'Download backup terlebih dahulu sebelum menghapus data bulan lama untuk menghemat database.'
+                : 'Download arsip bulanan dalam format Excel atau CSV.'}
             </p>
           </div>
         </div>
@@ -980,14 +996,16 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
         ) : months.length === 0 ? (
           <div className="p-10 text-center text-xs text-[#787470] space-y-3">
             <p>Belum ada data arsip bulanan yang tersimpan.</p>
-            <button
-              type="button"
-              onClick={handleOpenRestoreModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#006041] hover:bg-[#004d34] text-white font-bold text-xs cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 text-[#d0d784]" />
-              <span>Restore dari File Backup (.xlsx / .zip / .csv)</span>
-            </button>
+            {canManageBackup && (
+              <button
+                type="button"
+                onClick={handleOpenRestoreModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#006041] hover:bg-[#004d34] text-white font-bold text-xs cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#d0d784]" />
+                <span>Restore dari File Backup (.xlsx / .zip / .csv)</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1000,7 +1018,9 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
                   <th className="py-3 px-3 text-right">MB51 (Bucket)</th>
                   <th className="py-3 px-3 text-right">Incoming Pkg</th>
                   <th className="py-3 px-3 text-right">Estimasi Size</th>
-                  <th className="py-3 px-4 text-right">Aksi Backup &amp; Hapus</th>
+                  <th className="py-3 px-4 text-right">
+                    {canManageBackup ? 'Aksi Backup & Hapus' : 'Aksi Backup'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#efece6] text-xs">
@@ -1086,16 +1106,18 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
                             </span>
                           </button>
 
-                          <button
-                            type="button"
-                            disabled={Boolean(progress) || isDeleting}
-                            onClick={() => handleOpenDeleteModal(m)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
-                            title={`Hapus seluruh data bulan ${m.label}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
+                          {canManageBackup && (
+                            <button
+                              type="button"
+                              disabled={Boolean(progress) || isDeleting}
+                              onClick={() => handleOpenDeleteModal(m)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                              title={`Hapus seluruh data bulan ${m.label}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1108,7 +1130,7 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
       </div>
 
       {/* Safety Delete Modal */}
-      {deleteTarget && (
+      {canManageBackup && deleteTarget && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-white border border-[#e8e4dd] shadow-xl overflow-hidden">
             <div className="px-5 py-4 bg-rose-600 text-white flex items-center justify-between">
@@ -1245,7 +1267,7 @@ export const BackupArchiveView: React.FC<BackupArchiveViewProps> = ({ onDataMuta
       )}
 
       {/* Restore Backup Modal */}
-      {showRestoreModal && (
+      {canManageBackup && showRestoreModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-2xl rounded-2xl bg-white border border-[#e8e4dd] shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="px-5 py-4 bg-gradient-to-r from-[#1a4034] to-[#006041] text-white flex items-center justify-between shrink-0">

@@ -41,7 +41,8 @@ import {
   RolePermissions,
   PRESET_ROLES,
   DEFAULT_STAFF_PERMISSIONS,
-  DEFAULT_ADMIN_PERMISSIONS
+  DEFAULT_ADMIN_PERMISSIONS,
+  resolveBackupPermissions
 } from '@/types/auth';
 import {
   MenuBanner,
@@ -319,7 +320,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
         canUploadIncomingPkg: p.canUploadIncomingPkg !== undefined ? p.canUploadIncomingPkg : legacyUpload,
         canUploadProgressNC: p.canUploadProgressNC !== undefined ? p.canUploadProgressNC : legacyUpload,
         canUploadSTO: p.canUploadSTO !== undefined ? p.canUploadSTO : legacyUpload,
-        canUploadAuditSLoc: p.canUploadAuditSLoc !== undefined ? p.canUploadAuditSLoc : legacyUpload
+        canUploadAuditSLoc: p.canUploadAuditSLoc !== undefined ? p.canUploadAuditSLoc : legacyUpload,
+        ...resolveBackupPermissions(role.key, p)
       }
     });
     setRoleFormError('');
@@ -872,7 +874,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                 { key: 'viewDamagedPkg', label: 'Packaging Rusak' },
                 { key: 'viewIncomingPkg', label: 'Audit Packaging' },
                 { key: 'viewCapacitySettings', label: 'Master Kapasitas' },
-                { key: 'viewUserManagement', label: 'Kelola User' }
+                { key: 'viewUserManagement', label: 'Kelola User' },
+                { key: 'viewBackupArchive', label: 'Backup & Arsip' }
               ] as const;
 
               const uploadPermsList = [
@@ -896,12 +899,23 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                 { key: 'canCustomizeLayout', label: 'Ubah Layout' },
                 { key: 'canManageCapacity', label: 'Atur Kapasitas' },
                 { key: 'canManageUsers', label: 'Kelola Hak Akses' },
+                { key: 'canManageBackup', label: 'Restore & Hapus Backup' },
                 { key: 'canSaveSnapshot', label: 'Simpan DB' }
               ] as const;
 
-              const activeViewCount = viewPermsList.filter((p) => perms[p.key as keyof RolePermissions]).length;
+              const isRolePermActive = (key: keyof RolePermissions): boolean => {
+                if (key === 'viewBackupArchive') {
+                  return resolveBackupPermissions(role.key, perms).viewBackupArchive;
+                }
+                if (key === 'canManageBackup') {
+                  return resolveBackupPermissions(role.key, perms).canManageBackup;
+                }
+                return Boolean(perms[key]);
+              };
+
+              const activeViewCount = viewPermsList.filter((p) => isRolePermActive(p.key as keyof RolePermissions)).length;
               const activeUploadCount = uploadPermsList.filter((p) => perms[p.key as keyof RolePermissions] ?? perms.canUploadSAP).length;
-              const activeActionCount = actionPermsList.filter((p) => perms[p.key as keyof RolePermissions]).length;
+              const activeActionCount = actionPermsList.filter((p) => isRolePermActive(p.key as keyof RolePermissions)).length;
               return (
                 <div
                   key={role.key}
@@ -943,7 +957,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {viewPermsList.map((p) => {
-                          const isGranted = perms[p.key as keyof RolePermissions];
+                          const isGranted = isRolePermActive(p.key as keyof RolePermissions);
                           return (
                             <span
                               key={p.key}
@@ -990,7 +1004,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {actionPermsList.map((p) => {
-                          const isGranted = perms[p.key as keyof RolePermissions];
+                          const isGranted = isRolePermActive(p.key as keyof RolePermissions);
                           return (
                             <span
                               key={p.key}
@@ -1371,7 +1385,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                     { key: 'viewDamagedPkg', label: 'Data Packaging Rusak', desc: 'Temuan Kerusakan & Status Repack' },
                     { key: 'viewIncomingPkg', label: 'Audit Harian Packaging (RTP)', desc: 'Pencatatan Audit Harian & Mutasi Stock RTP' },
                     { key: 'viewCapacitySettings', label: 'Master Kapasitas Gudang', desc: 'Konfigurasi Limit Kapasitas Pipa & Coil' },
-                    { key: 'viewUserManagement', label: 'Menu Kelola Pengguna & Roles', desc: 'Akses Tab Manajemen User/Roles' }
+                    { key: 'viewUserManagement', label: 'Menu Kelola Pengguna & Roles', desc: 'Akses Tab Manajemen User/Roles' },
+                    { key: 'viewBackupArchive', label: 'Backup & Arsip Bulanan', desc: 'Akses menu & download backup bulanan (.xlsx / .zip / .csv)' }
                   ].map((item) => {
                     const isChecked = Boolean(roleFormData.permissions[item.key as keyof RolePermissions]);
                     return (
@@ -1469,6 +1484,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                     { key: 'canExportExcel', label: 'Export Data Spreadsheet Excel', desc: 'Download laporan ke Excel (.xlsx)' },
                     { key: 'canCustomizeLayout', label: 'Kustomisasi Layout Dashboard', desc: 'Mengatur urutan kartu & widget' },
                     { key: 'canManageUsers', label: 'Kelola Akun User & Roles', desc: 'Menambah & mengubah akses user' },
+                    { key: 'canManageBackup', label: 'Restore & Hapus Data Bulanan', desc: 'Mengembalikan data backup & menghapus arsip bulanan di database' },
                     { key: 'canSaveSnapshot', label: 'Simpan Snapshot Database', desc: 'Menyimpan snapshot data SQLite' }
                   ].map((item) => {
                     const isChecked = Boolean(roleFormData.permissions[item.key as keyof RolePermissions]);

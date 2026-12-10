@@ -2,10 +2,12 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import {
+  AuthContext,
   isAuthContext,
   rejectCrossOrigin,
-  requirePermission,
+  requireAuth,
 } from '@/lib/auth-server';
+import { resolveBackupPermissions } from '@/types/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   deleteNormalizedSnapshotsByMonthFromSupabase,
@@ -164,9 +166,23 @@ function filterProductivityByMonth(dataset: any, month: string) {
   return { records, hourly };
 }
 
+function hasBackupViewPermission(auth: AuthContext): boolean {
+  return resolveBackupPermissions(auth.user.role, auth.permissions).viewBackupArchive;
+}
+
+function hasBackupManagePermission(auth: AuthContext): boolean {
+  return resolveBackupPermissions(auth.user.role, auth.permissions).canManageBackup;
+}
+
 export async function GET(request: Request) {
-  const auth = await requirePermission(request, 'canManageUsers');
+  const auth = await requireAuth(request);
   if (!isAuthContext(auth)) return auth;
+  if (!hasBackupViewPermission(auth)) {
+    return NextResponse.json(
+      { success: false, error: 'Akses ditolak: Anda tidak memiliki izin untuk melihat/mengunduh Backup & Arsip Data.' },
+      { status: 403 }
+    );
+  }
 
   try {
     const { searchParams } = new URL(request.url);
@@ -573,8 +589,14 @@ export async function DELETE(request: Request) {
   const crossOrigin = rejectCrossOrigin(request);
   if (crossOrigin) return crossOrigin;
 
-  const auth = await requirePermission(request, 'canManageUsers');
+  const auth = await requireAuth(request);
   if (!isAuthContext(auth)) return auth;
+  if (!hasBackupManagePermission(auth)) {
+    return NextResponse.json(
+      { success: false, error: 'Akses ditolak: Anda tidak memiliki izin untuk menghapus data bulanan.' },
+      { status: 403 }
+    );
+  }
 
   try {
     const { searchParams } = new URL(request.url);
@@ -834,8 +856,14 @@ export async function POST(request: Request) {
     const crossOrigin = rejectCrossOrigin(request);
     if (crossOrigin) return crossOrigin;
 
-    const auth = await requirePermission(request, 'canManageUsers');
+    const auth = await requireAuth(request);
     if (!isAuthContext(auth)) return auth;
+    if (!hasBackupManagePermission(auth)) {
+      return NextResponse.json(
+        { success: false, error: 'Akses ditolak: Anda tidak memiliki izin untuk melakukan restore data backup.' },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json();
     const part = String(body?.part || '').trim();

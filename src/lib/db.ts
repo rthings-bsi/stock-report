@@ -189,36 +189,36 @@ if (typeof window === 'undefined' && !process.env.VERCEL && process.env.NEXT_RUN
             viewCapacity: true, viewFastSlow: true, viewCoilStrip: true, viewNC: true,
             viewUnfifo: true, viewLoo: true, viewDamagedPkg: true, viewIncomingPkg: true,
             viewProgressNC: true, viewCapacitySettings: true, viewSTO: true, viewAuditSLoc: true,
-            viewUserManagement: true, canUploadSAP: true,
+            viewUserManagement: true, viewBackupArchive: true, canUploadSAP: true,
             canUploadPipe: true, canUploadCoil: true, canUploadLoo: true, canUploadDamagedPkg: true, canUploadIncomingPkg: true,
             canUploadProgressNC: true, canUploadSTO: true, canUploadAuditSLoc: true,
             canEditIncomingPkg: true, canEditDamagedPkg: true, canEditProgressNC: true, canEditSTO: true, canEditAuditSLoc: true,
             canExportExcel: true, canCustomizeLayout: true, canManageCapacity: true,
-            canManageUsers: true, canSaveSnapshot: true
+            canManageUsers: true, canManageBackup: true, canSaveSnapshot: true
           });
 
           const staffPerms = JSON.stringify({
             viewCapacity: true, viewFastSlow: true, viewCoilStrip: true, viewNC: true,
             viewUnfifo: true, viewLoo: true, viewDamagedPkg: true, viewIncomingPkg: true,
             viewProgressNC: true, viewCapacitySettings: true, viewSTO: true, viewAuditSLoc: true,
-            viewUserManagement: false, canUploadSAP: false,
+            viewUserManagement: false, viewBackupArchive: false, canUploadSAP: false,
             canUploadPipe: false, canUploadCoil: false, canUploadLoo: false, canUploadDamagedPkg: false, canUploadIncomingPkg: false,
             canUploadProgressNC: false, canUploadSTO: false, canUploadAuditSLoc: false,
             canEditIncomingPkg: true, canEditDamagedPkg: false, canEditProgressNC: true, canEditSTO: false, canEditAuditSLoc: false,
             canExportExcel: true, canCustomizeLayout: false, canManageCapacity: false,
-            canManageUsers: false, canSaveSnapshot: false
+            canManageUsers: false, canManageBackup: false, canSaveSnapshot: false
           });
 
           const viewerPerms = JSON.stringify({
             viewCapacity: true, viewFastSlow: true, viewCoilStrip: true, viewNC: true,
             viewUnfifo: true, viewLoo: true, viewDamagedPkg: true, viewIncomingPkg: true,
             viewProgressNC: true, viewCapacitySettings: true, viewSTO: true, viewAuditSLoc: true,
-            viewUserManagement: false, canUploadSAP: false,
+            viewUserManagement: false, viewBackupArchive: false, canUploadSAP: false,
             canUploadPipe: false, canUploadCoil: false, canUploadLoo: false, canUploadDamagedPkg: false, canUploadIncomingPkg: false,
             canUploadProgressNC: false, canUploadSTO: false, canUploadAuditSLoc: false,
             canEditIncomingPkg: false, canEditDamagedPkg: false, canEditProgressNC: false, canEditSTO: false, canEditAuditSLoc: false,
             canExportExcel: true, canCustomizeLayout: false, canManageCapacity: false,
-            canManageUsers: false, canSaveSnapshot: false
+            canManageUsers: false, canManageBackup: false, canSaveSnapshot: false
           });
 
           insertRole.run('admin', 'Administrator', 'Hak akses penuh: kelola seluruh modul, upload SAP, manajemen user & roles, edit semua data.', 'emerald', 1, adminPerms);

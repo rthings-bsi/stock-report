@@ -17,6 +17,7 @@ export interface RolePermissions {
   viewProductivity?: boolean;  // Produktivitas Tenaga Kerja Gudang (SAP MB51)
   viewWeeklyAnalytics?: boolean;// Analisis Mingguan & Evaluasi Lintas Menu
   viewUserManagement: boolean; // Kelola Pengguna & Roles
+  viewBackupArchive?: boolean; // Backup & Arsip Bulanan (Lihat & Download Backup)
 
   // Upload Raw Data Permissions (Pecahan Upload Data Raw SAP & Packaging)
   canUploadSAP?: boolean;         // Master flag / fallback compatibility
@@ -40,6 +41,7 @@ export interface RolePermissions {
   canCustomizeLayout: boolean; // Ubah tata letak/sembunyikan card
   canManageCapacity?: boolean; // Atur & simpan limit kapasitas gudang
   canManageUsers: boolean;     // Tambah/Edit/Hapus User & Role
+  canManageBackup?: boolean;   // Restore & Hapus Data Bulanan (Backup & Arsip)
   canSaveSnapshot: boolean;    // Simpan snapshot ke database
 };
 export interface CustomRole {
@@ -91,6 +93,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: RolePermissions = {
   viewProductivity: true,
   viewWeeklyAnalytics: true,
   viewUserManagement: true,
+  viewBackupArchive: true,
   canUploadSAP: true,
   canUploadPipe: true,
   canUploadCoil: true,
@@ -110,6 +113,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: RolePermissions = {
   canCustomizeLayout: true,
   canManageCapacity: true,
   canManageUsers: true,
+  canManageBackup: true,
   canSaveSnapshot: true
 };
 
@@ -129,6 +133,7 @@ export const DEFAULT_STAFF_PERMISSIONS: RolePermissions = {
   viewProductivity: true,
   viewWeeklyAnalytics: true,
   viewUserManagement: false,
+  viewBackupArchive: false,
   canUploadSAP: false,
   canUploadPipe: false,
   canUploadCoil: false,
@@ -148,6 +153,7 @@ export const DEFAULT_STAFF_PERMISSIONS: RolePermissions = {
   canCustomizeLayout: false,
   canManageCapacity: false,
   canManageUsers: false,
+  canManageBackup: false,
   canSaveSnapshot: false
 };
 
@@ -167,6 +173,7 @@ export const DEFAULT_VIEWER_PERMISSIONS: RolePermissions = {
   viewProductivity: true,
   viewWeeklyAnalytics: true,
   viewUserManagement: false,
+  viewBackupArchive: false,
   canUploadSAP: false,
   canUploadPipe: false,
   canUploadCoil: false,
@@ -186,6 +193,7 @@ export const DEFAULT_VIEWER_PERMISSIONS: RolePermissions = {
   canCustomizeLayout: false,
   canManageCapacity: false,
   canManageUsers: false,
+  canManageBackup: false,
   canSaveSnapshot: false
 };
 
@@ -215,3 +223,25 @@ export const PRESET_ROLES: CustomRole[] = [
     permissions: DEFAULT_VIEWER_PERMISSIONS
   }
 ];
+
+/** Evaluasi hak akses menu Backup & Arsip Data beserta kompatibilitas role lama (canManageUsers). */
+export function resolveBackupPermissions(
+  roleKey: string | undefined,
+  perms?: Partial<RolePermissions> | null
+): { viewBackupArchive: boolean; canManageBackup: boolean } {
+  if (roleKey === 'admin') {
+    return { viewBackupArchive: true, canManageBackup: true };
+  }
+  if (!perms) {
+    return { viewBackupArchive: false, canManageBackup: false };
+  }
+  const canManageBackup =
+    perms.canManageBackup !== undefined
+      ? Boolean(perms.canManageBackup)
+      : Boolean(perms.canManageUsers);
+  const viewBackupArchive =
+    perms.viewBackupArchive !== undefined || perms.canManageBackup !== undefined
+      ? Boolean(perms.viewBackupArchive || perms.canManageBackup)
+      : Boolean(perms.canManageUsers);
+  return { viewBackupArchive, canManageBackup };
+}

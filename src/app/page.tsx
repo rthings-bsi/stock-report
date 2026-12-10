@@ -36,7 +36,8 @@ import {
   RolePermissions,
   CustomRole,
   DEFAULT_ADMIN_PERMISSIONS,
-  DEFAULT_STAFF_PERMISSIONS
+  DEFAULT_STAFF_PERMISSIONS,
+  resolveBackupPermissions
 } from '@/types/auth';
 import { MetricCard } from '@/components/MetricCard';
 import { PipeCapacityView } from '@/components/PipeCapacityView';
@@ -1362,6 +1363,7 @@ export default function Home() {
   const canEditProgressNC = currentUser?.role === 'admin' || Boolean(userPermissions.canEditProgressNC);
   const viewCapacitySettings = currentUser?.role === 'admin' || Boolean(userPermissions.viewCapacitySettings);
   const canManageCapacity = currentUser?.role === 'admin' || Boolean(userPermissions.canManageCapacity);
+  const { viewBackupArchive, canManageBackup } = resolveBackupPermissions(currentUser?.role, userPermissions);
   const isEditable = canManageUsers || canUploadSAP;
 
   // Master definition of all possible menu items with their required permission keys
@@ -1409,12 +1411,10 @@ export default function Home() {
     dashboardMenuItems.forEach((i) => tabs.push(i.id as TabType));
     operationalMenuItems.forEach((i) => tabs.push(i.id as TabType));
     if (viewCapacitySettings) tabs.push('capacity_settings');
-    if (canManageUsers) {
-      tabs.push('users');
-      tabs.push('backup_archive');
-    }
+    if (canManageUsers) tabs.push('users');
+    if (viewBackupArchive) tabs.push('backup_archive');
     return tabs;
-  }, [dashboardMenuItems, operationalMenuItems, viewCapacitySettings, canManageUsers]);
+  }, [dashboardMenuItems, operationalMenuItems, viewCapacitySettings, canManageUsers, viewBackupArchive]);
 
   // Handler simpan master kapasitas gudang (Pipa & Coil)
   const handleSaveCapacityConfig = async (newConfig: WarehouseCapacityConfig) => {
@@ -1619,7 +1619,7 @@ export default function Home() {
             )}
 
             {/* Menu Kelola Data & Hak Akses: Mobile */}
-            {(canUploadSAP || canManageUsers || viewCapacitySettings) && (
+            {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
               <div className="pt-3 border-t border-[#e6e2db] space-y-1.5">
                 <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
                   Pengaturan &amp; Data
@@ -1683,7 +1683,7 @@ export default function Home() {
                     </button>
                   )}
 
-                  {canManageUsers && (
+                  {viewBackupArchive && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1846,7 +1846,7 @@ export default function Home() {
               )}
 
               {/* Menu Kelola Data & Hak Akses: Desktop */}
-              {(canUploadSAP || canManageUsers || viewCapacitySettings) && (
+              {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
                 <div className="pt-3 border-t border-[#efece6] space-y-1.5">
                   <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
                     Pengaturan &amp; Data
@@ -1903,7 +1903,7 @@ export default function Home() {
                       </button>
                     )}
 
-                    {canManageUsers && (
+                    {viewBackupArchive && (
                       <button
                         type="button"
                         id="sidebar-backup-archive"
@@ -2019,7 +2019,7 @@ export default function Home() {
               )}
 
               {/* Admin Tools */}
-              {(canUploadSAP || canManageUsers || viewCapacitySettings) && (
+              {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
                 <>
                   <div className="w-6 h-[1px] bg-[#efece6]" />
                   <div className="space-y-1.5 w-full flex flex-col items-center">
@@ -2063,7 +2063,7 @@ export default function Home() {
                         <Users className="h-4 w-4" strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
                       </button>
                     )}
-                    {canManageUsers && (
+                    {viewBackupArchive && (
                       <button
                         type="button"
                         onClick={() => handleSelectTab('backup_archive')}
@@ -2507,8 +2507,9 @@ export default function Home() {
               />
             )}
 
-            {activeTab === 'backup_archive' && canManageUsers && (
+            {activeTab === 'backup_archive' && viewBackupArchive && (
               <BackupArchiveView
+                canManageBackup={canManageBackup}
                 onDataMutated={async () => {
                   setProductivityRefreshKey((prev) => prev + 1);
                   try {
