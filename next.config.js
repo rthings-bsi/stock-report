@@ -1,4 +1,6 @@
 /** @type {import('next').NextConfig} */
+const path = require('path');
+
 const securityHeaders = [
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -33,7 +35,19 @@ const nextConfig = {
       },
     ];
   },
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, dev }) => {
+    if (dev) {
+      const escapedDataDir = path
+        .join(__dirname, 'data')
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\\\\/g, '[\\\\/]');
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: new RegExp(
+          `([\\\\/]|^)(\\.git|\\.next|node_modules)([\\\\/]|$)|${escapedDataDir}([\\\\/]|$)|\\.db(-(wal|shm))?$`
+        ),
+      };
+    }
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,

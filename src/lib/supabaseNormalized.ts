@@ -155,6 +155,254 @@ export async function getNormalizedNcProgressBySnapshotKeys(
   return results.flatMap((res) => (res.data || []).map(mapNcProgressRow));
 }
 
+function parseJsonArraySafe(v: any): any[] {
+  if (Array.isArray(v)) return v;
+  if (typeof v === 'string') {
+    try {
+      const p = JSON.parse(v);
+      return Array.isArray(p) ? p : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function parseJsonObjectSafe(v: any): Record<string, any> {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  if (typeof v === 'string') {
+    try {
+      const p = JSON.parse(v);
+      return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function mapCoreModuleRows(rows: {
+  pipeRows: any[];
+  fsRows: any[];
+  coilRows: any[];
+  ncWhRows: any[];
+  ncItemRows: any[];
+  looRows: any[];
+  unfifoRows: any[];
+  unfifoCoilRows: any[];
+  unfifoPipeRows: any[];
+  damagedRows: any[];
+  custRows: any[];
+}) {
+  const pipeCapacities = (rows.pipeRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    kapasitas: Number(r.kapasitas) || 0,
+    stock: Number(r.stock) || 0,
+    persenTerisi: Number(r.persen_terisi) || 0,
+    selisih: Number(r.selisih) || 0,
+    wipLt: Number(r.wip_lt) || 0,
+    fgLt: Number(r.fg_lt) || 0,
+    wipSt: Number(r.wip_st) || 0,
+    fgSt: Number(r.fg_st) || 0,
+    customerStock: Number(r.customer_stock) || 0,
+    freeStock: Number(r.free_stock) || 0,
+    persenFreeStock: Number(r.persen_free_stock) || 0,
+  }));
+
+  const fastSlowData = (rows.fsRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    fastTon: Number(r.fast_ton) || 0,
+    fastPersen: Number(r.fast_persen) || 0,
+    slowTon: Number(r.slow_ton) || 0,
+    slowPersen: Number(r.slow_persen) || 0,
+    totalTon: Number(r.total_ton) || 0,
+    fgLtSlow: Number(r.fg_lt_slow) || 0,
+    fgStSlow: Number(r.fg_st_slow) || 0,
+    wipLtSlow: Number(r.wip_lt_slow) || 0,
+    wipStSlow: Number(r.wip_st_slow) || 0,
+    yearlySlowTon: typeof r.yearly_slow_ton === 'string' ? JSON.parse(r.yearly_slow_ton) : (r.yearly_slow_ton || {}),
+  }));
+
+  const coilStripData = (rows.coilRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    area: r.area,
+    coilQty: Number(r.coil_qty) || 0,
+    coilTon: Number(r.coil_ton) || 0,
+    stripQty: Number(r.strip_qty) || 0,
+    stripTon: Number(r.strip_ton) || 0,
+    totalQty: Number(r.total_qty) || 0,
+    totalTon: Number(r.total_ton) || 0,
+    kapasitas: Number(r.kapasitas) || 0,
+    persenTerisi: Number(r.persen_terisi) || 0,
+  }));
+
+  const ncWarehouseData = (rows.ncWhRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    prime: Number(r.prime) || 0,
+    gradeE: Number(r.grade_e) || 0,
+    gradeC: Number(r.grade_c) || 0,
+    persenGradeE: Number(r.persen_grade_e) || 0,
+    qty: r.qty === null || r.qty === undefined ? undefined : Number(r.qty),
+    qtyLt: r.qty_lt === null || r.qty_lt === undefined ? undefined : Number(r.qty_lt),
+    qtySt: r.qty_st === null || r.qty_st === undefined ? undefined : Number(r.qty_st),
+  }));
+
+  const ncItems = (rows.ncItemRows || []).map((r: any) => ({
+    id: r.item_id || String(r.id),
+    noNC: r.no_nc || undefined,
+    gudang: r.gudang,
+    ukuran: r.ukuran,
+    customer: r.customer,
+    kodeMaterial: r.kode_material,
+    type: r.type,
+    grade: r.grade,
+    fgTon: Number(r.fg_ton) || 0,
+    wipTon: Number(r.wip_ton) || 0,
+    totalTon: Number(r.total_ton) || 0,
+    qty: r.qty === null || r.qty === undefined ? undefined : Number(r.qty),
+    remarks: r.remarks,
+  }));
+
+  const looSTData: any[] = [];
+  const looLTData: any[] = [];
+  for (const r of rows.looRows || []) {
+    const primeTon = Number(r.prime_ton) || 0;
+    const totalStockTon = Number(r.total_stock_ton) || 0;
+    const looTon = Number(r.loo_ton) || 0;
+    const rawPersen = Number(r.persen_fulfillment) || 0;
+    const rawPrimePct = Number(r.prime_fulfillment) || 0;
+    const persenFulfillment =
+      rawPersen >= 9999.99 && looTon > 0
+        ? Number(((totalStockTon / looTon) * 100).toFixed(1))
+        : rawPersen;
+    const primeFulfillment =
+      rawPrimePct >= 9999.99 && looTon > 0
+        ? Number(((primeTon / looTon) * 100).toFixed(1))
+        : rawPrimePct;
+
+    const item = {
+      no: r.no_urut,
+      gudang: r.gudang,
+      gudangs: typeof r.gudangs === 'string' ? JSON.parse(r.gudangs) : r.gudangs,
+      customer: r.customer,
+      ukuran: r.ukuran,
+      kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
+      type: r.material_type,
+      grade: r.grade,
+      primeTon,
+      gradeCTon: Number(r.grade_c_ton) || 0,
+      gradeETon: Number(r.grade_e_ton) || 0,
+      fgTon: Number(r.fg_ton) || 0,
+      wipTon: Number(r.wip_ton) || 0,
+      totalStockTon,
+      looTon,
+      persenFulfillment,
+      primeFulfillment,
+      fgQty: Number(r.fg_qty) || 0,
+      wipQty: Number(r.wip_qty) || 0,
+      totalQty: Number(r.total_qty) || 0,
+      looQty: Number(r.loo_qty) || 0,
+      gudangBreakdown: typeof r.gudang_breakdown === 'string' ? JSON.parse(r.gudang_breakdown) : r.gudang_breakdown,
+    };
+    if (r.loo_type === 'ST') {
+      looSTData.push(item);
+    } else {
+      looLTData.push(item);
+    }
+  }
+
+  const unfifoData = (rows.unfifoRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
+    ukuran: r.ukuran,
+    customer: r.customer,
+    batchOld: r.batch_old,
+    batchNew: r.batch_new,
+    dateOld: r.date_old,
+    dateNew: r.date_new,
+    qtyOld: Number(r.qty_old) || 0,
+    tonaseOld: Number(r.tonase_old) || 0,
+    agingDays: Number(r.aging_days) || 0,
+  }));
+
+  const unfifoCoilData = (rows.unfifoCoilRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    kodeMaterial: r.kode_material,
+    specification: r.specification,
+    manufaktur: r.manufaktur,
+    batch: r.batch,
+    tebal: Number(r.tebal) || 0,
+    lebar: Number(r.lebar) || 0,
+    qtyRoll: Number(r.qty_roll) || 0,
+    tonase: Number(r.tonase) || 0,
+    incDate: r.inc_date,
+    unfifoStatus: r.unfifo_status,
+    issueNote: r.issue_note,
+  }));
+
+  const unfifoPipeData = (rows.unfifoPipeRows || []).map((r: any) => ({
+    gudang: r.gudang,
+    kodeMaterial: r.kode_material,
+    ukuran: r.ukuran,
+    customer: r.customer,
+    batch: r.batch,
+    prodYear: r.prod_year,
+    qtyBtg: Number(r.qty_btg) || 0,
+    tonase: Number(r.tonase) || 0,
+    incDate: r.inc_date,
+    unfifoStatus: r.unfifo_status,
+    issueNote: r.issue_note,
+  }));
+
+  const damagedPackagingData = (rows.damagedRows || []).map((r: any) => ({
+    id: r.item_id || String(r.id),
+    no: r.no_urut,
+    packageNo: r.package_no,
+    serialNo: r.serial_no,
+    plant: r.plant,
+    customer: r.customer,
+    userScan: r.user_scan,
+    tglScanIn: r.tgl_scan_in,
+    jamScanIn: r.jam_scan_in,
+    kondisi: r.kondisi,
+    slot: r.slot,
+    kaki: r.kaki,
+    rangka: r.rangka,
+    pengait: r.pengait,
+    dinding: r.dinding,
+    labelItem: r.label_item,
+    limbah: r.limbah,
+    defectCategory: r.defect_category,
+  }));
+
+  const customerBreakdown: Record<string, Array<{ customer: string; qty: number; tonase: number }>> = {};
+  for (const r of rows.custRows || []) {
+    if (!customerBreakdown[r.gudang]) {
+      customerBreakdown[r.gudang] = [];
+    }
+    customerBreakdown[r.gudang].push({
+      customer: r.customer,
+      qty: Number(r.qty) || 0,
+      tonase: Number(r.tonase) || 0,
+    });
+  }
+
+  return {
+    pipeCapacities,
+    fastSlowData,
+    coilStripData,
+    ncWarehouseData,
+    ncItems,
+    looSTData,
+    looLTData,
+    unfifoData,
+    unfifoCoilData,
+    unfifoPipeData,
+    damagedPackagingData,
+    customerBreakdown,
+  };
+}
+
 export async function getNormalizedSnapshotFromSupabase(
   supabase: SupabaseClient,
   key: string,
@@ -282,128 +530,19 @@ export async function getNormalizedSnapshotFromSupabase(
     fetchTableWithFallback('customer_breakdown', custRes.data),
   ]);
 
-  // 1. Pipe Capacities
-  const pipeCapacities = pipeDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    kapasitas: Number(r.kapasitas) || 0,
-    stock: Number(r.stock) || 0,
-    persenTerisi: Number(r.persen_terisi) || 0,
-    selisih: Number(r.selisih) || 0,
-    wipLt: Number(r.wip_lt) || 0,
-    fgLt: Number(r.fg_lt) || 0,
-    wipSt: Number(r.wip_st) || 0,
-    fgSt: Number(r.fg_st) || 0,
-    customerStock: Number(r.customer_stock) || 0,
-    freeStock: Number(r.free_stock) || 0,
-    persenFreeStock: Number(r.persen_free_stock) || 0,
-  }));
-
-  // 2. Fast Slow
-  const fastSlowData = fsDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    fastTon: Number(r.fast_ton) || 0,
-    fastPersen: Number(r.fast_persen) || 0,
-    slowTon: Number(r.slow_ton) || 0,
-    slowPersen: Number(r.slow_persen) || 0,
-    totalTon: Number(r.total_ton) || 0,
-    fgLtSlow: Number(r.fg_lt_slow) || 0,
-    fgStSlow: Number(r.fg_st_slow) || 0,
-    wipLtSlow: Number(r.wip_lt_slow) || 0,
-    wipStSlow: Number(r.wip_st_slow) || 0,
-    yearlySlowTon: typeof r.yearly_slow_ton === 'string' ? JSON.parse(r.yearly_slow_ton) : (r.yearly_slow_ton || {}),
-  }));
-
-  // 3. Coil Strip
-  const coilStripData = coilDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    area: r.area,
-    coilQty: Number(r.coil_qty) || 0,
-    coilTon: Number(r.coil_ton) || 0,
-    stripQty: Number(r.strip_qty) || 0,
-    stripTon: Number(r.strip_ton) || 0,
-    totalQty: Number(r.total_qty) || 0,
-    totalTon: Number(r.total_ton) || 0,
-    kapasitas: Number(r.kapasitas) || 0,
-    persenTerisi: Number(r.persen_terisi) || 0,
-  }));
-
-  // 4. NC Warehouse
-  const ncWarehouseData = ncWhDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    prime: Number(r.prime) || 0,
-    gradeE: Number(r.grade_e) || 0,
-    gradeC: Number(r.grade_c) || 0,
-    persenGradeE: Number(r.persen_grade_e) || 0,
-    qty: r.qty === null || r.qty === undefined ? undefined : Number(r.qty),
-    qtyLt: r.qty_lt === null || r.qty_lt === undefined ? undefined : Number(r.qty_lt),
-    qtySt: r.qty_st === null || r.qty_st === undefined ? undefined : Number(r.qty_st),
-  }));
-
-  // 5. NC Items
-  const ncItems = ncItemsDataRows.map((r: any) => ({
-    id: r.item_id || String(r.id),
-    noNC: r.no_nc || undefined,
-    gudang: r.gudang,
-    ukuran: r.ukuran,
-    customer: r.customer,
-    kodeMaterial: r.kode_material,
-    type: r.type,
-    grade: r.grade,
-    fgTon: Number(r.fg_ton) || 0,
-    wipTon: Number(r.wip_ton) || 0,
-    totalTon: Number(r.total_ton) || 0,
-    qty: r.qty === null || r.qty === undefined ? undefined : Number(r.qty),
-    remarks: r.remarks,
-  }));
-
-  // 6. LOO Items (ST & LT)
-  const looSTData: any[] = [];
-  const looLTData: any[] = [];
-  for (const r of looDataRows) {
-    const primeTon = Number(r.prime_ton) || 0;
-    const totalStockTon = Number(r.total_stock_ton) || 0;
-    const looTon = Number(r.loo_ton) || 0;
-    const rawPersen = Number(r.persen_fulfillment) || 0;
-    const rawPrimePct = Number(r.prime_fulfillment) || 0;
-    const persenFulfillment =
-      rawPersen >= 9999.99 && looTon > 0
-        ? Number(((totalStockTon / looTon) * 100).toFixed(1))
-        : rawPersen;
-    const primeFulfillment =
-      rawPrimePct >= 9999.99 && looTon > 0
-        ? Number(((primeTon / looTon) * 100).toFixed(1))
-        : rawPrimePct;
-
-    const item = {
-      no: r.no_urut,
-      gudang: r.gudang,
-      gudangs: typeof r.gudangs === 'string' ? JSON.parse(r.gudangs) : r.gudangs,
-      customer: r.customer,
-      ukuran: r.ukuran,
-      kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
-      type: r.material_type,
-      grade: r.grade,
-      primeTon,
-      gradeCTon: Number(r.grade_c_ton) || 0,
-      gradeETon: Number(r.grade_e_ton) || 0,
-      fgTon: Number(r.fg_ton) || 0,
-      wipTon: Number(r.wip_ton) || 0,
-      totalStockTon,
-      looTon,
-      persenFulfillment,
-      primeFulfillment,
-      fgQty: Number(r.fg_qty) || 0,
-      wipQty: Number(r.wip_qty) || 0,
-      totalQty: Number(r.total_qty) || 0,
-      looQty: Number(r.loo_qty) || 0,
-      gudangBreakdown: typeof r.gudang_breakdown === 'string' ? JSON.parse(r.gudang_breakdown) : r.gudang_breakdown,
-    };
-    if (r.loo_type === 'ST') {
-      looSTData.push(item);
-    } else {
-      looLTData.push(item);
-    }
-  }
+  const core = mapCoreModuleRows({
+    pipeRows: pipeDataRows,
+    fsRows: fsDataRows,
+    coilRows: coilDataRows,
+    ncWhRows: ncWhDataRows,
+    ncItemRows: ncItemsDataRows,
+    looRows: looDataRows,
+    unfifoRows: unfifoDataRows,
+    unfifoCoilRows: unfifoCoilDataRows,
+    unfifoPipeRows: unfifoPipeDataRows,
+    damagedRows: damagedDataRows,
+    custRows: custDataRows || [],
+  });
 
   // Same-snapshot legacy recovery: jika loo_items kosong atau hanya terisi separuh akibat kegagalan tulis sebelumnya,
   // pulihkan langsung dari warehouse_snapshots milik snapshotKey yang sama (bukan fallback mundur ke snapshot lama).
@@ -418,104 +557,24 @@ export async function getNormalizedSnapshotFromSupabase(
         .eq('snapshot_key', snapshotKey)
         .maybeSingle();
       if (legSnap) {
-        const parseArr = (v: any) => {
-          if (Array.isArray(v)) return v;
-          if (typeof v === 'string') {
-            try {
-              const p = JSON.parse(v);
-              return Array.isArray(p) ? p : [];
-            } catch {
-              return [];
-            }
-          }
-          return [];
-        };
         const normArr = (arr: any[]) =>
           arr.map((it: any) => ({
             ...it,
             kodeMaterial: normalizeWildcardMaterialCode(it?.kodeMaterial || ''),
           }));
-        const legST = normArr(parseArr(legSnap.loo_st_data));
-        const legLT = normArr(parseArr(legSnap.loo_lt_data));
+        const legST = normArr(parseJsonArraySafe(legSnap.loo_st_data));
+        const legLT = normArr(parseJsonArraySafe(legSnap.loo_lt_data));
         if (legST.length + legLT.length > 0 && (rawLooRows.length === 0 || legST.length + legLT.length > rawLooRows.length)) {
-          looSTData.length = 0;
-          looSTData.push(...legST);
-          looLTData.length = 0;
-          looLTData.push(...legLT);
+          core.looSTData.length = 0;
+          core.looSTData.push(...legST);
+          core.looLTData.length = 0;
+          core.looLTData.push(...legLT);
         }
       }
     } catch (e) {
       console.warn('[Supabase Normalized] Legacy LOO recovery failed:', e);
     }
   }
-
-  // 7. UNFIFO Items
-  const unfifoData = unfifoDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
-    ukuran: r.ukuran,
-    customer: r.customer,
-    batchOld: r.batch_old,
-    batchNew: r.batch_new,
-    dateOld: r.date_old,
-    dateNew: r.date_new,
-    qtyOld: Number(r.qty_old) || 0,
-    tonaseOld: Number(r.tonase_old) || 0,
-    agingDays: Number(r.aging_days) || 0,
-  }));
-
-  // 8. UNFIFO Coil
-  const unfifoCoilData = unfifoCoilDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    kodeMaterial: r.kode_material,
-    specification: r.specification,
-    manufaktur: r.manufaktur,
-    batch: r.batch,
-    tebal: Number(r.tebal) || 0,
-    lebar: Number(r.lebar) || 0,
-    qtyRoll: Number(r.qty_roll) || 0,
-    tonase: Number(r.tonase) || 0,
-    incDate: r.inc_date,
-    unfifoStatus: r.unfifo_status,
-    issueNote: r.issue_note,
-  }));
-
-  // 9. UNFIFO Pipe
-  const unfifoPipeData = unfifoPipeDataRows.map((r: any) => ({
-    gudang: r.gudang,
-    kodeMaterial: r.kode_material,
-    ukuran: r.ukuran,
-    customer: r.customer,
-    batch: r.batch,
-    prodYear: r.prod_year,
-    qtyBtg: Number(r.qty_btg) || 0,
-    tonase: Number(r.tonase) || 0,
-    incDate: r.inc_date,
-    unfifoStatus: r.unfifo_status,
-    issueNote: r.issue_note,
-  }));
-
-  // 10. Damaged Packaging
-  const damagedPackagingData = damagedDataRows.map((r: any) => ({
-    id: r.item_id || String(r.id),
-    no: r.no_urut,
-    packageNo: r.package_no,
-    serialNo: r.serial_no,
-    plant: r.plant,
-    customer: r.customer,
-    userScan: r.user_scan,
-    tglScanIn: r.tgl_scan_in,
-    jamScanIn: r.jam_scan_in,
-    kondisi: r.kondisi,
-    slot: r.slot,
-    kaki: r.kaki,
-    rangka: r.rangka,
-    pengait: r.pengait,
-    dinding: r.dinding,
-    labelItem: r.label_item,
-    limbah: r.limbah,
-    defectCategory: r.defect_category,
-  }));
 
   // 11. NC Progress
   const ncProgressData = ncProgDataRows.map(mapNcProgressRow);
@@ -526,21 +585,9 @@ export async function getNormalizedSnapshotFromSupabase(
     ? (typeof stoRow.data_json === 'string' ? JSON.parse(stoRow.data_json) : stoRow.data_json)
     : [];
 
-  // 13. Customer Breakdown
-  let customerBreakdown: Record<string, Array<{ customer: string; qty: number; tonase: number }>> = {};
-  const custRows = custDataRows && custDataRows.length > 0 ? custDataRows : [];
-  if (custRows.length > 0) {
-    for (const r of custRows) {
-      if (!customerBreakdown[r.gudang]) {
-        customerBreakdown[r.gudang] = [];
-      }
-      customerBreakdown[r.gudang].push({
-        customer: r.customer,
-        qty: Number(r.qty) || 0,
-        tonase: Number(r.tonase) || 0,
-      });
-    }
-  } else {
+  // 13. Customer Breakdown fallback
+  let customerBreakdown = core.customerBreakdown;
+  if (Object.keys(customerBreakdown).length === 0) {
     try {
       const { data: legRows } = await supabase
         .from('warehouse_snapshots')
@@ -549,9 +596,9 @@ export async function getNormalizedSnapshotFromSupabase(
         .order('snapshot_key', { ascending: false });
       if (legRows) {
         for (const lr of legRows) {
-          const cb = typeof lr.customer_breakdown === 'string' ? JSON.parse(lr.customer_breakdown) : lr.customer_breakdown;
-          if (cb && typeof cb === 'object' && Object.keys(cb).length > 0) {
-            customerBreakdown = cb;
+          const cb = parseJsonObjectSafe(lr.customer_breakdown);
+          if (Object.keys(cb).length > 0) {
+            customerBreakdown = cb as any;
             break;
           }
         }
@@ -564,23 +611,215 @@ export async function getNormalizedSnapshotFromSupabase(
   return {
     snapshotKey,
     lastUpdated: header.last_updated,
-    pipeCapacities,
-    fastSlowData,
-    coilStripData,
-    ncWarehouseData,
-    ncItems,
-    looSTData,
-    looLTData,
-    unfifoData,
-    unfifoCoilData,
-    unfifoPipeData,
-    damagedPackagingData,
+    pipeCapacities: core.pipeCapacities,
+    fastSlowData: core.fastSlowData,
+    coilStripData: core.coilStripData,
+    ncWarehouseData: core.ncWarehouseData,
+    ncItems: core.ncItems,
+    looSTData: core.looSTData,
+    looLTData: core.looLTData,
+    unfifoData: core.unfifoData,
+    unfifoCoilData: core.unfifoCoilData,
+    unfifoPipeData: core.unfifoPipeData,
+    damagedPackagingData: core.damagedPackagingData,
     incomingPackagingData: [],
     ncProgressData,
     stoData,
     customerBreakdown,
     createdAt: header.created_at,
   };
+}
+
+/**
+ * Membaca data mentah snapshot tertentu secara ketat (`snapshot_key = snapshotKey`) tanpa fallback mundur,
+ * dipisah per bagian agar respons tetap di bawah limit payload Vercel saat backup bulanan.
+ */
+export async function getRawNormalizedSnapshotPartFromSupabase(
+  supabase: SupabaseClient,
+  snapshotKey: string,
+  part: 'core' | 'nc_progress' | 'sto' | 'audit_sloc',
+  page = 0
+): Promise<any> {
+  if (part === 'nc_progress') {
+    const offset = page * 2000;
+    const { data: p1 } = await supabase
+      .from('nc_progress')
+      .select('*')
+      .eq('snapshot_key', snapshotKey)
+      .range(offset, offset + 999);
+    const rows = [...(p1 || [])];
+    let hasMore = false;
+    if ((p1 || []).length === 1000) {
+      const { data: p2 } = await supabase
+        .from('nc_progress')
+        .select('*')
+        .eq('snapshot_key', snapshotKey)
+        .range(offset + 1000, offset + 1999);
+      rows.push(...(p2 || []));
+      if ((p2 || []).length === 1000) hasMore = true;
+    }
+
+    if (rows.length > 0) {
+      return { items: rows.map(mapNcProgressRow), hasMore };
+    }
+
+    // Cek legacy warehouse_snapshots untuk snapshotKey ini saja
+    if (page === 0) {
+      try {
+        const { data: leg } = await supabase
+          .from('warehouse_snapshots')
+          .select('nc_progress_data')
+          .eq('snapshot_key', snapshotKey)
+          .maybeSingle();
+        if (leg?.nc_progress_data) {
+          const arr = parseJsonArraySafe(leg.nc_progress_data);
+          return { items: arr.slice(0, 2000), hasMore: arr.length > 2000 };
+        }
+      } catch {}
+    } else {
+      const { count } = await supabase
+        .from('nc_progress')
+        .select('*', { count: 'exact', head: true })
+        .eq('snapshot_key', snapshotKey);
+      if (!count) {
+        try {
+          const { data: leg } = await supabase
+            .from('warehouse_snapshots')
+            .select('nc_progress_data')
+            .eq('snapshot_key', snapshotKey)
+            .maybeSingle();
+          if (leg?.nc_progress_data) {
+            const arr = parseJsonArraySafe(leg.nc_progress_data);
+            return { items: arr.slice(offset, offset + 2000), hasMore: arr.length > offset + 2000 };
+          }
+        } catch {}
+      }
+    }
+    return { items: [], hasMore: false };
+  }
+
+  if (part === 'sto') {
+    const { data: stoRows } = await supabase
+      .from('stock_opname')
+      .select('data_json')
+      .eq('snapshot_key', snapshotKey)
+      .limit(1);
+    const stoArr = stoRows && stoRows.length > 0 ? parseJsonArraySafe(stoRows[0].data_json) : [];
+    if (stoArr.length > 0) return { items: stoArr };
+    try {
+      const { data: leg } = await supabase
+        .from('warehouse_snapshots')
+        .select('sto_data')
+        .eq('snapshot_key', snapshotKey)
+        .maybeSingle();
+      if (leg?.sto_data) return { items: parseJsonArraySafe(leg.sto_data) };
+    } catch {}
+    return { items: [] };
+  }
+
+  if (part === 'audit_sloc') {
+    try {
+      const { data: leg } = await supabase
+        .from('warehouse_snapshots')
+        .select('audit_sloc_data')
+        .eq('snapshot_key', snapshotKey)
+        .maybeSingle();
+      if (leg?.audit_sloc_data) return { items: parseJsonArraySafe(leg.audit_sloc_data) };
+    } catch {}
+    return { items: [] };
+  }
+
+  // part === 'core'
+  const [
+    pipeRes,
+    fsRes,
+    coilRes,
+    ncWhRes,
+    ncItemsRes,
+    looRes,
+    unfifoRes,
+    unfifoCoilRes,
+    unfifoPipeRes,
+    damagedRes,
+    custRes,
+    legRes,
+  ] = await Promise.all([
+    supabase.from('pipe_capacities').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('fast_slow').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('coil_strip').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('nc_warehouse').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('nc_items').select('*').eq('snapshot_key', snapshotKey),
+    fetchAllSnapshotRows(supabase, 'loo_items', snapshotKey),
+    supabase.from('unfifo_items').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('unfifo_coil').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('unfifo_pipe').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('damaged_packaging').select('*').eq('snapshot_key', snapshotKey),
+    supabase.from('customer_breakdown').select('*').eq('snapshot_key', snapshotKey),
+    supabase
+      .from('warehouse_snapshots')
+      .select('pipe_capacities, fast_slow_data, coil_strip_data, nc_warehouse_data, nc_items, loo_st_data, loo_lt_data, unfifo_data, unfifo_coil_data, unfifo_pipe_data, damaged_packaging_data, customer_breakdown')
+      .eq('snapshot_key', snapshotKey)
+      .maybeSingle(),
+  ]);
+
+  const rawLooRows = looRes.data || [];
+  const core = mapCoreModuleRows({
+    pipeRows: pipeRes.data || [],
+    fsRows: fsRes.data || [],
+    coilRows: coilRes.data || [],
+    ncWhRows: ncWhRes.data || [],
+    ncItemRows: ncItemsRes.data || [],
+    looRows: rawLooRows,
+    unfifoRows: unfifoRes.data || [],
+    unfifoCoilRows: unfifoCoilRes.data || [],
+    unfifoPipeRows: unfifoPipeRes.data || [],
+    damagedRows: damagedRes.data || [],
+    custRows: custRes.data || [],
+  });
+
+  const legSnap = legRes.data;
+  if (legSnap) {
+    if (core.pipeCapacities.length === 0) core.pipeCapacities.push(...parseJsonArraySafe(legSnap.pipe_capacities));
+    if (core.fastSlowData.length === 0) core.fastSlowData.push(...parseJsonArraySafe(legSnap.fast_slow_data));
+    if (core.coilStripData.length === 0) core.coilStripData.push(...parseJsonArraySafe(legSnap.coil_strip_data));
+    if (core.ncWarehouseData.length === 0) core.ncWarehouseData.push(...parseJsonArraySafe(legSnap.nc_warehouse_data));
+    if (core.ncItems.length === 0) core.ncItems.push(...parseJsonArraySafe(legSnap.nc_items));
+    if (core.unfifoData.length === 0) {
+      core.unfifoData.push(
+        ...parseJsonArraySafe(legSnap.unfifo_data).map((u: any) => ({
+          ...u,
+          kodeMaterial: normalizeWildcardMaterialCode(u?.kodeMaterial || ''),
+        }))
+      );
+    }
+    if (core.unfifoCoilData.length === 0) core.unfifoCoilData.push(...parseJsonArraySafe(legSnap.unfifo_coil_data));
+    if (core.unfifoPipeData.length === 0) core.unfifoPipeData.push(...parseJsonArraySafe(legSnap.unfifo_pipe_data));
+    if (core.damagedPackagingData.length === 0) core.damagedPackagingData.push(...parseJsonArraySafe(legSnap.damaged_packaging_data));
+    if (Object.keys(core.customerBreakdown).length === 0 && legSnap.customer_breakdown) {
+      core.customerBreakdown = parseJsonObjectSafe(legSnap.customer_breakdown) as any;
+    }
+
+    const rawHasST = rawLooRows.some((r: any) => r.loo_type === 'ST');
+    const rawHasLT = rawLooRows.some((r: any) => r.loo_type === 'LT');
+    if (rawLooRows.length === 0 || !rawHasST || !rawHasLT) {
+      const legST = parseJsonArraySafe(legSnap.loo_st_data).map((it: any) => ({
+        ...it,
+        kodeMaterial: normalizeWildcardMaterialCode(it?.kodeMaterial || ''),
+      }));
+      const legLT = parseJsonArraySafe(legSnap.loo_lt_data).map((it: any) => ({
+        ...it,
+        kodeMaterial: normalizeWildcardMaterialCode(it?.kodeMaterial || ''),
+      }));
+      if (legST.length + legLT.length > 0 && (rawLooRows.length === 0 || legST.length + legLT.length > rawLooRows.length)) {
+        core.looSTData.length = 0;
+        core.looSTData.push(...legST);
+        core.looLTData.length = 0;
+        core.looLTData.push(...legLT);
+      }
+    }
+  }
+
+  return core;
 }
 
 function mapNcProgressInsertRow(snapshotKey: string, np: any) {
@@ -1071,4 +1310,37 @@ export async function deleteAllNormalizedSnapshotsFromSupabase(supabase: Supabas
   } catch (err) {
     console.warn(`[Supabase Normalized] Exception deleting all from snapshots:`, err);
   }
+}
+
+export async function deleteNormalizedSnapshotsByMonthFromSupabase(
+  supabase: SupabaseClient,
+  month: string
+): Promise<{ deletedKeys: string[] }> {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new Error(`Format bulan tidak valid: ${month}. Gunakan YYYY-MM.`);
+  }
+
+  const orFilter = `snapshot_key.like.snap_${month}-%,snapshot_key.like.${month}-%`;
+  const [{ data: normRows }, { data: legRows }] = await Promise.all([
+    supabase.from('snapshots').select('snapshot_key').or(orFilter),
+    supabase.from('warehouse_snapshots').select('snapshot_key').or(orFilter),
+  ]);
+
+  const deletedKeys = Array.from(
+    new Set([
+      ...(normRows || []).map((r: any) => r.snapshot_key),
+      ...(legRows || []).map((r: any) => r.snapshot_key),
+    ].filter(Boolean))
+  ).sort();
+
+  if (deletedKeys.length > 0) {
+    await deleteNormalizedSnapshotFromSupabase(supabase, deletedKeys);
+  }
+
+  const { error: whErr } = await supabase.from('warehouse_snapshots').delete().or(orFilter);
+  if (whErr) {
+    console.warn(`[Supabase] Error deleting monthly warehouse_snapshots (${month}):`, whErr);
+  }
+
+  return { deletedKeys };
 }

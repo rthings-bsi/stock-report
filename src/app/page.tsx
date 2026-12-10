@@ -26,7 +26,8 @@ import {
   SlidersHorizontal,
   ClipboardCheck,
   MapPinCheck,
-  BarChart3
+  BarChart3,
+  Database
 } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
 import { LoginPage } from '@/components/LoginPage';
@@ -57,6 +58,7 @@ import { mergeLooAndPipeStock } from '@/lib/looMerge';
 import { splitMB51DatasetChunks } from '@/lib/parseMB51';
 import { UserManagementView } from '@/components/UserManagementView';
 import { CapacitySettingsView } from '@/components/CapacitySettingsView';
+import { BackupArchiveView } from '@/components/BackupArchiveView';
 import WeeklyAnalyticsView from '@/components/WeeklyAnalyticsView';
 import { UploadModal } from '@/components/UploadModal';
 import {
@@ -112,6 +114,7 @@ const VALID_TABS = [
   'pkg_master',
   'capacity_settings',
   'users',
+  'backup_archive',
 ] as const;
 
 type TabType = (typeof VALID_TABS)[number];
@@ -1406,7 +1409,10 @@ export default function Home() {
     dashboardMenuItems.forEach((i) => tabs.push(i.id as TabType));
     operationalMenuItems.forEach((i) => tabs.push(i.id as TabType));
     if (viewCapacitySettings) tabs.push('capacity_settings');
-    if (canManageUsers) tabs.push('users');
+    if (canManageUsers) {
+      tabs.push('users');
+      tabs.push('backup_archive');
+    }
     return tabs;
   }, [dashboardMenuItems, operationalMenuItems, viewCapacitySettings, canManageUsers]);
 
@@ -1676,6 +1682,27 @@ export default function Home() {
                       </div>
                     </button>
                   )}
+
+                  {canManageUsers && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSelectTab('backup_archive');
+                        setIsMobileSidebarOpen(false);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all cursor-pointer",
+                        activeTab === 'backup_archive'
+                          ? "bg-[#006041] text-white shadow-[0_6px_16px_-6px_rgba(0,96,65,0.5)] font-bold"
+                          : "text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
+                      )}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Database className={cn("h-4 w-4 shrink-0", activeTab === 'backup_archive' ? "text-[#d0d784]" : "text-[#787470]")} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
+                        <span className="truncate leading-normal">Backup &amp; Arsip Data</span>
+                      </div>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1875,6 +1902,25 @@ export default function Home() {
                         </div>
                       </button>
                     )}
+
+                    {canManageUsers && (
+                      <button
+                        type="button"
+                        id="sidebar-backup-archive"
+                        onClick={() => handleSelectTab('backup_archive')}
+                        className={cn(
+                          "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer group",
+                          activeTab === 'backup_archive'
+                            ? "bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold"
+                            : "text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
+                        )}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Database className={cn("h-4 w-4 shrink-0 transition-colors", activeTab === 'backup_archive' ? "text-[#d0d784]" : "text-[#8c8882] group-hover:text-[#006041]")} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
+                          <span className="truncate leading-normal">Backup &amp; Arsip Data</span>
+                        </div>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -2015,6 +2061,21 @@ export default function Home() {
                         title="Kelola Pengguna & Roles"
                       >
                         <Users className="h-4 w-4" strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
+                      </button>
+                    )}
+                    {canManageUsers && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('backup_archive')}
+                        className={cn(
+                          "h-9 w-9 flex items-center justify-center rounded-full transition-all cursor-pointer",
+                          activeTab === 'backup_archive'
+                            ? "bg-[#006041] text-[#d0d784] shadow-sm font-bold"
+                            : "text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]"
+                        )}
+                        title="Backup & Arsip Bulanan"
+                      >
+                        <Database className="h-4 w-4" strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
                       </button>
                     )}
                   </div>
@@ -2443,6 +2504,54 @@ export default function Home() {
               <UserManagementView
                 currentUser={currentUser}
                 onRolesUpdated={(updatedRoles) => setSystemRoles(updatedRoles)}
+              />
+            )}
+
+            {activeTab === 'backup_archive' && canManageUsers && (
+              <BackupArchiveView
+                onDataMutated={async () => {
+                  setProductivityRefreshKey((prev) => prev + 1);
+                  try {
+                    const listRes = await fetch('/api/warehouse?list=true', { cache: 'no-store' });
+                    const listJson = await listRes.json().catch(() => null);
+                    const remaining: Array<{ snapshot_key: string }> = listJson?.snapshots || [];
+                    if (remaining.length === 0) {
+                      setSelectedSnapshotKey('latest');
+                      setPipeCapacities(initialPipeCapacityData);
+                      setFastSlowData(initialFastSlowData);
+                      setCoilStripData(initialCoilStripData);
+                      setNcWarehouseData(initialNCWarehouseData);
+                      setNcItems(initialNCItems);
+                      setLooSTData(initialTop10LooAllAreaST);
+                      setLooLTData(initialTop10LooAllAreaLT);
+                      setUnfifoData(initialUnfifoData);
+                      setUnfifoCoilData([]);
+                      setUnfifoPipeData([]);
+                      setDamagedPackagingData(initialDamagedPackagingData);
+                      setNcProgressData(initialNCProgressData);
+                      setStoData([]);
+                      setAuditSLocData([]);
+                      setCustomerBreakdown({});
+                      try {
+                        localStorage.removeItem('spindo_selected_snapshot_key');
+                        localStorage.removeItem('spindo_warehouse_saved_state');
+                      } catch {}
+                    } else {
+                      const stillExists = remaining.some((s) => s.snapshot_key === selectedSnapshotKey);
+                      const nextKey = stillExists ? selectedSnapshotKey : remaining[0].snapshot_key;
+                      await loadSnapshotByKey(nextKey);
+                    }
+                  } catch (e) {
+                    console.warn('Failed to refresh snapshots after monthly delete:', e);
+                  }
+                  try {
+                    const pkgRes = await fetch('/api/incoming-packaging', { cache: 'no-store' });
+                    const pkgJson = await pkgRes.json().catch(() => null);
+                    if (pkgJson?.success && Array.isArray(pkgJson.items)) {
+                      setIncomingPackagingData(pkgJson.items);
+                    }
+                  } catch {}
+                }}
               />
             )}
           </div>
