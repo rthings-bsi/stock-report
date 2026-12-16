@@ -30,6 +30,7 @@ import {
   Database
 } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
+import { HeaderExportProvider } from '@/components/HeaderExportContext';
 import { LoginPage } from '@/components/LoginPage';
 import {
   UserSession,
@@ -1557,6 +1558,7 @@ export default function Home() {
   }
 
   return (
+    <HeaderExportProvider>
     <div className="min-h-screen text-[#222126] bg-[#f4f2ef] flex flex-col font-sans selection:bg-[#006041] selection:text-white">
       {/* Navbar Component */}
       <Navbar
@@ -2639,5 +2641,6 @@ export default function Home() {
         capacityConfig={capacityConfig}
       />
     </div>
+    </HeaderExportProvider>
   );
 }

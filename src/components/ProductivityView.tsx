@@ -35,9 +35,9 @@ import { tooltipStyleStrong } from '@/lib/chartTheme';
 import { cn } from '@/lib/utils';
 import {
   MenuBanner,
-  BANNER_PRIMARY_BTN,
-  BANNER_GLASS_BTN,
+  BannerSelect,
 } from './MenuBanner';
+import { useRegisterHeaderExport } from './HeaderExportContext';
 import { readExcelFileRawMatrix } from '@/lib/parser';
 import { parseMB51File, splitMB51DatasetChunks } from '@/lib/parseMB51';
 import { sanitizeFormulaValue } from '@/lib/sanitizeFormula';
@@ -1238,6 +1238,14 @@ export default function ProductivityView({
     }
   };
 
+  useRegisterHeaderExport({
+    label: 'Export Excel',
+    title: 'Download Rekap Produktivitas Gudang (Excel)',
+    disabled: !dataset || !headcount,
+    loading: exportingExcel,
+    onExport: handleExportExcel,
+  });
+
   const renderUploadModal = () => (
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
@@ -1470,43 +1478,118 @@ export default function ProductivityView({
         </div>
       )}
 
-      {/* 1. TOP BANNER HEADER */}
+      {/* 1. TOP BANNER HEADER + DOCKED SUB-TABS & FILTER TOOLBAR */}
       <MenuBanner
         title="Produktivitas Gudang"
         icon={Users}
         watermark="produktivitas"
-      >
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('productivity')}
-            className={BANNER_GLASS_BTN}
-            title="Lihat Analisis Mingguan untuk Produktivitas Gudang"
-          >
-            <BarChart3 className="w-3.5 h-3.5 shrink-0 text-[#d0d784]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
+        className="z-40"
+        filterBar={
+          <>
+            {/* Sub-Tabs: Fore Pill Segmented Control */}
+            <div className="h-9 inline-flex items-center gap-0.5 bg-[#f4f2ef] p-1 rounded-full border border-[#e6e2db] shadow-2xs overflow-x-auto scrollbar-none max-w-full shrink-0">
+              {[
+                { id: 'matrix', label: 'Matriks Harian', icon: Table2 },
+                { id: 'daily_trend', label: 'Tren Harian', icon: TrendingUp },
+                { id: 'detail_table', label: 'Detail & Anomali', count: filteredDetailRows.length, icon: BarChart3 },
+                { id: 'hourly_pivot', label: 'Scan Per Jam', icon: Clock },
+              ].map((t) => {
+                const Icon = t.icon;
+                const isActive = activeSubTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveSubTab(t.id as SubTab)}
+                    className={cn(
+                      'h-7 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0',
+                      isActive
+                        ? 'bg-[#006041] text-white shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)] font-bold'
+                        : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70'
+                    )}
+                  >
+                    <Icon className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-[#d0d784]' : 'text-[#8c8882]')} />
+                    <span>{t.label}</span>
+                    {t.count !== undefined && (
+                      <span
+                        className={cn(
+                          'px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums',
+                          isActive
+                            ? 'bg-white/15 text-white font-bold'
+                            : 'bg-white text-[#59575c] border border-[#e6e2db]'
+                        )}
+                      >
+                        {t.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-        <button
-          type="button"
-          onClick={openHeadcountEditor}
-          className={BANNER_GLASS_BTN}
-        >
-          <Users className="w-3.5 h-3.5 shrink-0 text-[#d0d784]" />
-          <span>Headcount</span>
-        </button>
+            {/* Quick Date Selector & Pop-up Filter Trigger Button */}
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <BannerSelect
+                variant="surface"
+                align="right"
+                highlightSelected={false}
+                value={selectedDate}
+                onChange={handleDateSelect}
+                icon={Calendar}
+                title="Pilih tanggal analisa produktivitas"
+                options={[
+                  { value: 'ALL', label: `Semua Tanggal (${availableDates.length} Hari)` },
+                  ...availableDates.map((d) => ({ value: d, label: fmtDateShort(d) })),
+                  ...(!availableDates.includes(selectedDate) && selectedDate !== 'ALL'
+                    ? [{ value: selectedDate, label: `${fmtDateShort(selectedDate)} (0 Transaksi)` }]
+                    : []),
+                ]}
+              />
 
-        <button
-          type="button"
-          onClick={handleExportExcel}
-          disabled={exportingExcel}
-          className={BANNER_PRIMARY_BTN}
-        >
-          <Download className="w-3.5 h-3.5 shrink-0 text-[#006041]" />
-          <span>{exportingExcel ? 'Export...' : 'Export Excel'}</span>
-        </button>
-      </MenuBanner>
+              <button
+                type="button"
+                onClick={() => setShowFilterModal(true)}
+                className={cn(
+                  'h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-bold border transition-all duration-150 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap',
+                  activeFilterCount > 0
+                    ? 'bg-[#e7f0ee]/80 hover:bg-[#e7f0ee] text-[#006041] border-[#006041]/35'
+                    : 'bg-white hover:bg-[#faf8f5] text-[#1a4034] border-[#e6e2db] hover:border-[#006041]/35'
+                )}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#006041]" />
+                <span className="hidden sm:inline">Filter Detail</span>
+                <span className="sm:hidden">Filter</span>
+                {activeFilterCount > 0 ? (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-tabular font-bold bg-[#006041] text-white">
+                    {activeFilterCount}
+                  </span>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                onClick={openHeadcountEditor}
+                title="Konfigurasi Master Headcount (Man Power) & Ambang Anomali"
+                className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-bold border bg-white hover:bg-[#faf8f5] text-[#1a4034] border-[#e6e2db] hover:border-[#006041]/35 transition-all duration-150 cursor-pointer shadow-2xs active:scale-95 whitespace-nowrap"
+              >
+                <Users className="w-3.5 h-3.5 shrink-0 text-[#006041]" />
+                <span>Headcount</span>
+              </button>
+
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  title="Reset filter ke default"
+                  className="h-9 w-9 inline-flex items-center justify-center rounded-full text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/90 transition-all duration-150 cursor-pointer shadow-2xs active:scale-95 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </>
+        }
+      />
 
       {/* 2. UNIFIED OPERATIONAL METRIC LEDGER (Clean, Minimalist & High-Legibility) */}
       <div className="fore-card overflow-hidden">
@@ -1598,109 +1681,6 @@ export default function ProductivityView({
               <span className="text-slate-300">•</span>
               <span className="text-rose-600 font-medium">{kpiSummary.lowCount} rendah</span>
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. SEGMENTED SUB-TABS & STREAMLINED FILTER TOOLBAR */}
-      <div className="fore-card p-2.5 sm:p-3 space-y-2.5">
-        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
-          {/* Sub-Tabs: Fore Pill Segmented Control */}
-          <div className="inline-flex items-center gap-1 bg-[#f4f2ef] p-1 rounded-full border border-[#e6e2db] shadow-2xs overflow-x-auto scrollbar-none max-w-full shrink-0">
-            {[
-              { id: 'matrix', label: 'Matriks Harian', icon: Table2 },
-              { id: 'daily_trend', label: 'Tren Harian', icon: TrendingUp },
-              { id: 'detail_table', label: 'Detail & Anomali', count: filteredDetailRows.length, icon: BarChart3 },
-              { id: 'hourly_pivot', label: 'Scan Per Jam', icon: Clock },
-            ].map((t) => {
-              const Icon = t.icon;
-              const isActive = activeSubTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveSubTab(t.id as SubTab)}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0',
-                    isActive
-                      ? 'bg-[#006041] text-white shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)] font-bold'
-                      : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70'
-                  )}
-                >
-                  <Icon className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-[#d0d784]' : 'text-[#8c8882]')} />
-                  <span>{t.label}</span>
-                  {t.count !== undefined && (
-                    <span
-                      className={cn(
-                        'px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums',
-                        isActive
-                          ? 'bg-white/15 text-white font-bold'
-                          : 'bg-white text-[#59575c] border border-[#e6e2db]'
-                      )}
-                    >
-                      {t.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Quick Date Selector & Pop-up Filter Trigger Button */}
-          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-            {/* Quick Date Selector Dropdown langsung di toolbar */}
-            <div className="relative">
-              <select
-                value={selectedDate}
-                onChange={(e) => handleDateSelect(e.target.value)}
-                className="text-xs font-semibold text-slate-800 bg-slate-50 hover:bg-white border border-slate-200/90 rounded-xl px-2.5 py-1.5 appearance-none focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer shadow-2xs pr-7 transition-colors"
-                title="Pilih tanggal analisa produktivitas"
-              >
-                <option value="ALL">Semua Tanggal ({availableDates.length} Hari)</option>
-                {availableDates.map((d) => (
-                  <option key={d} value={d}>
-                    {fmtDateShort(d)}
-                  </option>
-                ))}
-                {!availableDates.includes(selectedDate) && selectedDate !== 'ALL' && (
-                  <option value={selectedDate}>
-                    {fmtDateShort(selectedDate)} (0 Transaksi)
-                  </option>
-                )}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowFilterModal(true)}
-              className={cn(
-                'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer shadow-2xs active:scale-95',
-                activeFilterCount > 0
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-white hover:text-slate-900'
-              )}
-            >
-              <SlidersHorizontal className={cn('w-3.5 h-3.5', activeFilterCount > 0 ? 'text-emerald-700' : 'text-slate-500')} />
-              <span className="hidden sm:inline">Filter Detail</span>
-              <span className="sm:hidden">Filter</span>
-              {activeFilterCount > 0 ? (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-emerald-700 text-white">
-                  {activeFilterCount}
-                </span>
-              ) : null}
-            </button>
-
-            {hasActiveFilter && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                title="Reset filter ke default"
-                className="p-1.5 rounded-xl text-xs font-semibold text-rose-700 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all duration-150 cursor-pointer shadow-2xs hover:shadow-xs active:scale-95"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
         </div>
       </div>

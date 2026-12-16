@@ -29,8 +29,7 @@ import { CustomizableCard, CardWidth } from './CustomizableCard';
 import {
   MenuBanner,
   BannerSelect,
-  BANNER_PRIMARY_BTN,
-  BANNER_RESET_BTN,
+  SURFACE_RESET_BTN,
 } from './MenuBanner';
 import { tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
@@ -301,41 +300,34 @@ export const CoilStripView: React.FC<CoilStripViewProps> = ({
         title="Stock Bahan Baku: Coil & Strip"
         icon={Disc}
         watermark="coil & strip"
-      >
-        <BannerSelect
-          value={selectedGudang}
-          onChange={setSelectedGudang}
-          icon={Warehouse}
-          title="Filter Gudang"
-          options={[
-            { value: 'ALL', label: `Semua Gudang (${rows.length})` },
-            ...availableGudangs.filter((g) => g !== 'ALL').map((g) => ({ value: g, label: g })),
-          ]}
-        />
+        filterLabel="Filter"
+        filterBar={
+          <div className="flex flex-wrap items-center gap-2">
+            <BannerSelect
+              variant="surface"
+              value={selectedGudang}
+              onChange={setSelectedGudang}
+              icon={Warehouse}
+              title="Filter Gudang"
+              options={[
+                { value: 'ALL', label: `Semua Gudang (${rows.length})` },
+                ...availableGudangs.filter((g) => g !== 'ALL').map((g) => ({ value: g, label: g })),
+              ]}
+            />
 
-        {selectedGudang !== 'ALL' && (
-          <button
-            type="button"
-            onClick={() => setSelectedGudang('ALL')}
-            className={BANNER_RESET_BTN}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Filter</span>
-          </button>
-        )}
-
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('coilstrip')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Coil & Strip"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
+            {selectedGudang !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedGudang('ALL')}
+                className={SURFACE_RESET_BTN}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Filter</span>
+              </button>
+            )}
+          </div>
+        }
+      />
 
       {isEmpty ? (
         <div className="rounded-xl border border-dashed border-slate-200 bg-white p-12 text-center shadow-xs">

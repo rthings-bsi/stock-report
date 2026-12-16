@@ -262,19 +262,7 @@ export const PipeCapacityView: React.FC<PipeCapacityViewProps> = ({
         title="Stock Warehouse vs Kapasitas (Pipa)"
         icon={Warehouse}
         watermark="kapasitas"
-      >
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('capacity')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Stok Pipa & Kapasitas"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
+      />
 
       {/* CUSTOMIZABLE CARDS GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

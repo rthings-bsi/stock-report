@@ -35,8 +35,7 @@ import { CustomizableCard, CardWidth } from './CustomizableCard';
 import {
   MenuBanner,
   BannerSelect,
-  BANNER_PRIMARY_BTN,
-  BANNER_RESET_BTN,
+  SURFACE_RESET_BTN,
 } from './MenuBanner';
 import { tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
@@ -971,88 +970,80 @@ export const UnfifoView: React.FC<UnfifoViewProps> = ({
         title="Deviasi Alur Pengeluaran (UNFIFO)"
         icon={Clock}
         watermark="unfifo"
-      >
-        <BannerSelect
-          value={activeTab === 'pipe' ? selectedPipeGudang : selectedCoilGudang}
-          onChange={(val) => {
-            if (activeTab === 'pipe') {
-              handleGudangChange(val);
-            } else {
-              handleCoilGudangChange(val);
-            }
-          }}
-          icon={Warehouse}
-          title="Filter Gudang"
-          options={[
-            {
-              value: 'ALL',
-              label: `Semua Gudang (${activeTab === 'pipe' ? availablePipeGudangs.length - 1 : availableCoilGudangs.length - 1})`,
-            },
-            ...(activeTab === 'pipe' ? availablePipeGudangs : availableCoilGudangs)
-              .filter((g) => g !== 'ALL')
-              .map((g) => ({ value: g, label: g })),
-          ]}
-        />
+        filterBar={
+          <>
+            <div className="h-9 inline-flex items-center gap-0.5 p-1 bg-[#f4f2ef] rounded-full border border-[#e6e2db] shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab('pipe')}
+                className={`h-7 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'pipe'
+                    ? 'bg-[#006041] text-white shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)]'
+                    : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70'
+                }`}
+              >
+                <Layers className={`h-3.5 w-3.5 ${activeTab === 'pipe' ? 'text-[#d0d784]' : 'text-[#006041]'}`} />
+                <span>Data Pipa UNFIFO ({pipeData.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('coil')}
+                className={`h-7 inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'coil'
+                    ? 'bg-[#006041] text-white shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)]'
+                    : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70'
+                }`}
+              >
+                <Disc className={`h-3.5 w-3.5 ${activeTab === 'coil' ? 'text-[#d0d784]' : 'text-amber-700'}`} />
+                <span>Data Coil &amp; Strip UNFIFO ({coilData.length})</span>
+              </button>
+            </div>
 
-        {(activeTab === 'pipe' ? selectedPipeGudang : selectedCoilGudang) !== 'ALL' && (
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTab === 'pipe') {
-                handleGudangChange('ALL');
-              } else {
-                handleCoilGudangChange('ALL');
-              }
-            }}
-            className={BANNER_RESET_BTN}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Filter</span>
-          </button>
-        )}
+            <div className="flex flex-wrap items-center gap-2">
+              <BannerSelect
+                variant="surface"
+                align="right"
+                value={activeTab === 'pipe' ? selectedPipeGudang : selectedCoilGudang}
+                onChange={(val) => {
+                  if (activeTab === 'pipe') {
+                    handleGudangChange(val);
+                  } else {
+                    handleCoilGudangChange(val);
+                  }
+                }}
+                icon={Warehouse}
+                title="Filter Gudang"
+                options={[
+                  {
+                    value: 'ALL',
+                    label: `Semua Gudang (${activeTab === 'pipe' ? availablePipeGudangs.length - 1 : availableCoilGudangs.length - 1})`,
+                  },
+                  ...(activeTab === 'pipe' ? availablePipeGudangs : availableCoilGudangs)
+                    .filter((g) => g !== 'ALL')
+                    .map((g) => ({ value: g, label: g })),
+                ]}
+              />
 
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('unfifo')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Deviasi UNFIFO"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
-
-      {/* 2 TAB NAVIGATION FOR TABLES (Fore Pill Switcher) */}
-      <div className="flex items-center justify-between">
-        <div className="inline-flex p-1 bg-[#f4f2ef] rounded-full border border-[#e6e2db] shadow-2xs">
-          <button
-            type="button"
-            onClick={() => setActiveTab('pipe')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'pipe'
-                ? 'bg-[#006041] text-white shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)]'
-                : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70'
-            }`}
-          >
-            <Layers className={`h-3.5 w-3.5 ${activeTab === 'pipe' ? 'text-[#d0d784]' : 'text-[#006041]'}`} />
-            <span>Data Pipa UNFIFO ({pipeData.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('coil')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'coil'
-                ? 'bg-[#006041] text-white shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)]'
-                : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70'
-            }`}
-          >
-            <Disc className={`h-3.5 w-3.5 ${activeTab === 'coil' ? 'text-[#d0d784]' : 'text-amber-700'}`} />
-            <span>Data Coil &amp; Strip UNFIFO ({coilData.length})</span>
-          </button>
-        </div>
-      </div>
+              {(activeTab === 'pipe' ? selectedPipeGudang : selectedCoilGudang) !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeTab === 'pipe') {
+                      handleGudangChange('ALL');
+                    } else {
+                      handleCoilGudangChange('ALL');
+                    }
+                  }}
+                  className={SURFACE_RESET_BTN}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Filter</span>
+                </button>
+              )}
+            </div>
+          </>
+        }
+      />
 
       {/* TAB 1: PIPA UNFIFO CARDS */}
       {activeTab === 'pipe' && (

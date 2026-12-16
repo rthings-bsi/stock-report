@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { LucideIcon, ChevronDown, Check } from 'lucide-react';
+import { LucideIcon, ChevronDown, Check, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface MenuBannerProps {
@@ -9,6 +9,9 @@ interface MenuBannerProps {
   icon: LucideIcon;
   watermark?: string;
   children?: React.ReactNode;
+  filterBar?: React.ReactNode;
+  filterLabel?: string;
+  filterBarClassName?: string;
   className?: string;
 }
 
@@ -27,18 +30,20 @@ interface BannerSelectProps {
   title?: string;
   ariaLabel?: string;
   highlightSelected?: boolean;
+  variant?: 'banner' | 'surface';
+  align?: 'left' | 'right';
   className?: string;
 }
 
-/** Tombol aksi utama di dalam banner menu (White Fore Pill CTA). */
+/** Tombol aksi utama di dalam banner menu. */
 export const BANNER_PRIMARY_BTN =
   'h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-full bg-white hover:bg-[#f4f2ef] text-[#006041] font-extrabold text-xs transition-all shadow-xs active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0 whitespace-nowrap';
 
-/** Tombol sekunder / navigasi di dalam banner menu (Translucent Glass Pill). */
+/** Tombol sekunder / navigasi di dalam banner menu. */
 export const BANNER_GLASS_BTN =
   'h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-full bg-white/12 hover:bg-white/20 text-white border border-white/25 font-bold text-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0 whitespace-nowrap';
 
-/** Tombol ikon saja di dalam banner menu (Circular Glass Icon Pill). */
+/** Tombol ikon saja di dalam banner menu. */
 export const BANNER_ICON_BTN =
   'h-9 w-9 inline-flex items-center justify-center rounded-full bg-white/12 hover:bg-white/20 text-[#d0d784] hover:text-white border border-white/25 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0';
 
@@ -59,7 +64,28 @@ export const BANNER_SEGMENT_BTN = (active: boolean) =>
       : 'text-[#e7f0ee] hover:text-white hover:bg-white/10 font-bold'
   );
 
-/** Dropdown pill bergaya Fore yang terintegrasi dengan `MenuBanner` (tanpa popup `<select>` bawaan OS). */
+/** Baris toolbar filter ringan tepat di bawah `MenuBanner` (tanpa membebani header hijau). */
+export const SURFACE_FILTER_BAR =
+  'relative z-30 flex flex-wrap items-center justify-between gap-2.5';
+
+/** Wadah kontrol segmentasi bergaya Fore Linen di luar banner (mis. Semua / FG / WIP atau All / LT / ST). */
+export const SURFACE_SEGMENT_WRAP =
+  'h-9 inline-flex items-center gap-0.5 bg-[#f4f2ef] p-1 rounded-full border border-[#e6e2db] shadow-2xs shrink-0';
+
+/** Tombol segment aktif vs tidak aktif di toolbar filter bawah banner. */
+export const SURFACE_SEGMENT_BTN = (active: boolean) =>
+  cn(
+    'h-7 px-3 rounded-full text-xs transition-all cursor-pointer whitespace-nowrap',
+    active
+      ? 'bg-[#006041] text-white font-bold shadow-[0_4px_12px_-4px_rgba(0,96,65,0.45)]'
+      : 'text-[#59575c] hover:text-[#006041] hover:bg-[#e7f0ee]/70 font-semibold'
+  );
+
+/** Tombol reset filter aktif di toolbar filter bawah banner. */
+export const SURFACE_RESET_BTN =
+  'h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/90 text-xs font-bold transition-all shadow-2xs active:scale-95 cursor-pointer shrink-0 whitespace-nowrap';
+
+/** Dropdown pill bergaya Fore yang mendukung mode di dalam `MenuBanner` (`banner`) maupun di toolbar bawahnya (`surface`). */
 export const BannerSelect: React.FC<BannerSelectProps> = ({
   value,
   onChange,
@@ -69,7 +95,9 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
   disabled = false,
   title,
   ariaLabel,
-  highlightSelected = false,
+  highlightSelected,
+  variant = 'banner',
+  align,
   className,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -101,6 +129,10 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
   const isEffectiveDisabled = disabled || options.length === 0;
   const selectedOption = options.find((opt) => opt.value === value) ?? options[0];
   const displayLabel = selectedOption?.label ?? placeholder;
+  const isSurface = variant === 'surface';
+  const dropdownAlign = align ?? (isSurface ? 'left' : 'right');
+  const isFiltered = value !== 'ALL';
+  const showSurfaceActiveTint = highlightSelected !== false && isFiltered;
 
   return (
     <div ref={containerRef} className={cn('relative shrink-0', className)}>
@@ -115,23 +147,39 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         className={cn(
-          'h-9 inline-flex items-center justify-between gap-2 rounded-full border px-3.5 text-xs font-bold transition-all duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d0d784]/60 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap',
-          isOpen
-            ? 'bg-white text-[#1a4034] border-white shadow-[0_6px_16px_-6px_rgba(0,0,0,0.25)]'
-            : 'bg-white/12 hover:bg-white/20 text-white border-white/25'
+          'h-9 inline-flex items-center justify-between gap-2 rounded-full border px-3.5 text-xs font-bold transition-all duration-150 cursor-pointer focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap',
+          isSurface
+            ? cn(
+                'focus-visible:ring-2 focus-visible:ring-[#006041]/25 shadow-2xs',
+                isOpen
+                  ? 'bg-white text-[#006041] border-[#006041] shadow-[0_6px_16px_-6px_rgba(0,96,65,0.22)]'
+                  : showSurfaceActiveTint
+                  ? 'bg-[#e7f0ee]/80 hover:bg-[#e7f0ee] text-[#006041] border-[#006041]/35'
+                  : 'bg-white hover:bg-[#faf8f5] text-[#1a4034] border-[#e6e2db] hover:border-[#006041]/35'
+              )
+            : cn(
+                'focus-visible:ring-2 focus-visible:ring-[#d0d784]/60',
+                isOpen
+                  ? 'bg-white text-[#1a4034] border-white shadow-[0_6px_16px_-6px_rgba(0,0,0,0.25)]'
+                  : 'bg-white/12 hover:bg-white/20 text-white border-white/25'
+              )
         )}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <Icon
             className={cn(
               'h-3.5 w-3.5 shrink-0 transition-colors',
-              isOpen ? 'text-[#006041]' : 'text-[#d0d784]'
+              isSurface
+                ? 'text-[#006041]'
+                : isOpen
+                ? 'text-[#006041]'
+                : 'text-[#d0d784]'
             )}
           />
           <span
             className={cn(
               'truncate max-w-[220px] sm:max-w-[260px]',
-              !isOpen && highlightSelected && value !== 'ALL' && 'text-amber-300'
+              !isSurface && !isOpen && highlightSelected && isFiltered && 'text-amber-300'
             )}
           >
             {displayLabel}
@@ -140,7 +188,13 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
         <ChevronDown
           className={cn(
             'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
-            isOpen ? 'rotate-180 text-[#006041]' : 'text-[#d4e5e0]'
+            isSurface
+              ? isOpen
+                ? 'rotate-180 text-[#006041]'
+                : 'text-[#787470]'
+              : isOpen
+              ? 'rotate-180 text-[#006041]'
+              : 'text-[#d4e5e0]'
           )}
         />
       </button>
@@ -149,7 +203,10 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
         <div
           role="listbox"
           aria-label={ariaLabel || title || 'Pilih Opsi'}
-          className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 min-w-[196px] w-max max-w-[85vw] max-h-72 overflow-y-auto rounded-[18px] bg-white border border-[#e6e2db] shadow-[0_18px_40px_-12px_rgba(26,64,52,0.28)] p-1.5 z-50 space-y-0.5"
+          className={cn(
+            'absolute top-full mt-2 min-w-[196px] w-max max-w-[85vw] max-h-72 overflow-y-auto rounded-[18px] bg-white border border-[#e6e2db] shadow-[0_18px_40px_-12px_rgba(26,64,52,0.28)] p-1.5 z-50 space-y-0.5',
+            dropdownAlign === 'right' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
+          )}
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;
@@ -192,17 +249,31 @@ export const MenuBanner: React.FC<MenuBannerProps> = ({
   icon: Icon,
   watermark,
   children,
+  filterBar,
+  filterLabel,
+  filterBarClassName,
   className,
 }) => {
-  return (
+  const hasFilterBar = Boolean(filterBar);
+
+  const bannerHeader = (
     <div
       className={cn(
-        'relative z-30 bg-gradient-to-r from-[#1a4034] via-[#006041] to-[#1e4a3c] text-white px-5 py-4 sm:px-6 sm:py-4.5 rounded-[22px] border border-[#1a4034]/30 shadow-[0_10px_28px_-12px_rgba(0,96,65,0.45)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3',
-        className
+        'relative bg-gradient-to-r from-[#1a4034] via-[#006041] to-[#1e4a3c] text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3',
+        hasFilterBar
+          ? 'z-20 px-5 py-3.5 sm:px-6 sm:py-4 rounded-t-2xl'
+          : 'z-30 px-5 py-4 sm:px-6 sm:py-4.5 rounded-2xl border border-[#1a4034]/30 shadow-[0_10px_28px_-12px_rgba(0,96,65,0.45)]',
+        !hasFilterBar && className
       )}
     >
       {watermark && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[22px]" aria-hidden="true">
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-0 overflow-hidden',
+            hasFilterBar ? 'rounded-t-2xl' : 'rounded-2xl'
+          )}
+          aria-hidden="true"
+        >
           <span
             className="select-none absolute -right-4 -bottom-5 text-[64px] font-extrabold tracking-[-0.04em] leading-none text-transparent"
             style={{ WebkitTextStroke: '1px rgba(208, 215, 132, 0.14)' }}
@@ -226,6 +297,42 @@ export const MenuBanner: React.FC<MenuBannerProps> = ({
           {children}
         </div>
       )}
+    </div>
+  );
+
+  if (!hasFilterBar) {
+    return bannerHeader;
+  }
+
+  return (
+    <div
+      className={cn(
+        'relative z-30 rounded-2xl shadow-[0_0_0_1px_#e6e2db,0_10px_28px_-14px_rgba(26,64,52,0.22)]',
+        className
+      )}
+    >
+      {bannerHeader}
+      <div
+        className={cn(
+          'relative z-10 bg-white px-5 py-2.5 sm:px-6 rounded-b-2xl flex flex-wrap items-center justify-between gap-2.5',
+          filterBarClassName
+        )}
+      >
+        {filterLabel ? (
+          <div className="flex flex-wrap items-center gap-2.5 w-full">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[#787470] shrink-0 select-none">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#006041]" />
+              <span>{filterLabel}</span>
+            </div>
+            <span className="hidden sm:block h-4 w-px bg-[#e6e2db] shrink-0" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-2 flex-1 min-w-0">
+              {filterBar}
+            </div>
+          </div>
+        ) : (
+          filterBar
+        )}
+      </div>
     </div>
   );
 };

@@ -47,7 +47,8 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { CustomizableCard, CardWidth } from './CustomizableCard';
-import { MenuBanner, BANNER_PRIMARY_BTN } from './MenuBanner';
+import { MenuBanner } from './MenuBanner';
+import { useRegisterHeaderExport } from './HeaderExportContext';
 import { VarianceKpiGrid } from './VarianceKpiGrid';
 import { tooltipStyleStrong, tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
@@ -370,6 +371,12 @@ export const AuditSLocView: React.FC<AuditSLocViewProps> = ({
     const filename = `Report_Audit_SLoc_Spindo_${new Date().toISOString().slice(0, 10)}.xlsx`;
     exportAuditSLocToExcel(filteredItems, filename, summary, gudangRecap);
   };
+
+  useRegisterHeaderExport({
+    label: 'Export Excel',
+    title: 'Ekspor data Audit SLoc ke Excel',
+    onExport: handleExport,
+  });
 
   // WIDGET 1: AKURASI AUDIT PER GUDANG (BAR)
   const activeGudangs = useMemo(() => {
@@ -1588,17 +1595,7 @@ export const AuditSLocView: React.FC<AuditSLocViewProps> = ({
         title="Audit SLoc Harian"
         icon={MapPinCheck}
         watermark="audit sloc"
-      >
-        <button
-          type="button"
-          onClick={handleExport}
-          title="Ekspor data ke Excel"
-          className={BANNER_PRIMARY_BTN}
-        >
-          <Download className="h-3.5 w-3.5 text-[#006041]" />
-          <span>Export Excel</span>
-        </button>
-      </MenuBanner>
+      />
 
       {/* 2. Top 5 KPI Summary Stat Cards */}
       <VarianceKpiGrid

@@ -31,8 +31,7 @@ import { CustomizableCard, CardWidth } from './CustomizableCard';
 import {
   MenuBanner,
   BannerSelect,
-  BANNER_PRIMARY_BTN,
-  BANNER_RESET_BTN,
+  SURFACE_RESET_BTN,
 } from './MenuBanner';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
 
@@ -943,41 +942,34 @@ export const LooFulfillmentView: React.FC<LooFulfillmentViewProps> = ({
         title="Stock Pipa vs LOO: Per Gudang"
         icon={ClipboardCheck}
         watermark="target loo"
-      >
-        <BannerSelect
-          value={selectedGudang}
-          onChange={setSelectedGudang}
-          icon={Warehouse}
-          title="Filter Gudang"
-          options={[
-            { value: 'ALL', label: `Semua Gudang (${warehouseRecaps.length})` },
-            ...availableGudangs.filter((g) => g !== 'ALL').map((g) => ({ value: g, label: g })),
-          ]}
-        />
+        filterLabel="Filter"
+        filterBar={
+          <div className="flex flex-wrap items-center gap-2">
+            <BannerSelect
+              variant="surface"
+              value={selectedGudang}
+              onChange={setSelectedGudang}
+              icon={Warehouse}
+              title="Filter Gudang"
+              options={[
+                { value: 'ALL', label: `Semua Gudang (${warehouseRecaps.length})` },
+                ...availableGudangs.filter((g) => g !== 'ALL').map((g) => ({ value: g, label: g })),
+              ]}
+            />
 
-        {selectedGudang !== 'ALL' && (
-          <button
-            type="button"
-            onClick={() => setSelectedGudang('ALL')}
-            className={BANNER_RESET_BTN}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Filter</span>
-          </button>
-        )}
-
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('loo')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Stock Pipa vs LOO"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
+            {selectedGudang !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedGudang('ALL')}
+                className={SURFACE_RESET_BTN}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Filter</span>
+              </button>
+            )}
+          </div>
+        }
+      />
 
       {isEmpty ? (
         <div className="rounded-md border border-dashed border-slate-300 bg-white p-10 text-center">

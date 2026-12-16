@@ -74,9 +74,8 @@ import { tooltipStyleStrong } from '@/lib/chartTheme';
 import {
   MenuBanner,
   BannerSelect,
-  BANNER_PRIMARY_BTN,
-  BANNER_ICON_BTN,
 } from './MenuBanner';
+import { useRegisterHeaderExport } from './HeaderExportContext';
 import {
   WarehousePipeCapacity,
   FastSlowPipe,
@@ -402,6 +401,13 @@ export default function WeeklyAnalyticsView({
       alert('Gagal mengekspor Excel: ' + (err?.message || 'Unknown error'));
     }
   };
+
+  useRegisterHeaderExport({
+    label: 'Export Excel',
+    title: 'Download Laporan Excel Mingguan Komprehensif',
+    disabled: isLoading || !report,
+    onExport: handleExportExcel,
+  });
 
   // Reset search query saat berganti sub-tab
   useEffect(() => {
@@ -789,43 +795,118 @@ export default function WeeklyAnalyticsView({
         </div>
       )}
 
-      {/* 1. TOP BANNER HEADER */}
+      {/* 1. TOP BANNER HEADER + DOCKED MODULE & PERIOD TOOLBAR */}
       <MenuBanner
         title="Analisis Mingguan"
         icon={BarChart3}
         watermark="mingguan"
-      >
-        <BannerSelect
-          value={selectedWeekId}
-          onChange={handleWeekChange}
-          icon={Calendar}
-          disabled={isLoading || availableWeeks.length === 0}
-          placeholder="Belum Ada Data Pekan"
-          title="Pilih pekan analisa"
-          options={availableWeeks.map((w) => ({ value: w.id, label: w.label }))}
-        />
+        className="z-40"
+        filterBar={
+          <>
+            <div ref={subTabMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => setIsSubTabMenuOpen((prev) => !prev)}
+                aria-haspopup="listbox"
+                aria-expanded={isSubTabMenuOpen}
+                title="Pilih Modul Analisis Mingguan"
+                className={cn(
+                  'h-9 inline-flex items-center justify-between gap-2 rounded-full border px-3.5 text-xs font-bold transition-all duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#006041]/25 shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap',
+                  isSubTabMenuOpen
+                    ? 'bg-white text-[#006041] border-[#006041] shadow-[0_6px_16px_-6px_rgba(0,96,65,0.22)]'
+                    : 'bg-white hover:bg-[#faf8f5] text-[#1a4034] border-[#e6e2db] hover:border-[#006041]/35'
+                )}
+              >
+                <ActiveSubTabIcon className="h-3.5 w-3.5 shrink-0 text-[#006041]" />
+                <span className="truncate max-w-[180px] sm:max-w-[230px]">
+                  {activeSubTabItem.label}
+                </span>
+                <span className="hidden sm:inline-block text-[10px] font-tabular font-semibold px-2 py-0.5 rounded-full bg-[#f4f2ef] text-[#59575c]">
+                  {activeSubTabItem.badge}
+                </span>
+                <ChevronDown
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0 transition-transform duration-150',
+                    isSubTabMenuOpen ? 'rotate-180 text-[#006041]' : 'text-[#787470]'
+                  )}
+                />
+              </button>
 
-        <button
-          type="button"
-          onClick={() => fetchWeeklyData(selectedWeekId, { forceRefresh: true })}
-          disabled={isLoading}
-          title="Segarkan data analisis"
-          className={BANNER_ICON_BTN}
-        >
-          <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
-        </button>
+              {isSubTabMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Pilih Modul Analisis Mingguan"
+                  className="absolute left-0 top-full mt-2 w-[310px] sm:w-[340px] max-w-[90vw] max-h-[380px] overflow-y-auto rounded-[18px] bg-white border border-[#e6e2db] shadow-[0_18px_40px_-12px_rgba(26,64,52,0.24)] p-1.5 z-50 space-y-0.5"
+                >
+                  {SUB_TABS.map((tab) => {
+                    const Icon = tab.icon;
+                    const isActive = activeSubTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        onClick={() => handleSelectSubTab(tab.id as WeeklySubTab)}
+                        className={cn(
+                          'w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[12px] text-xs transition-all duration-100 cursor-pointer text-left',
+                          isActive
+                            ? 'bg-[#006041] text-white font-bold shadow-2xs'
+                            : 'text-[#222126] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold'
+                        )}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Icon className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-[#d0d784]' : 'text-[#8c8882]')} />
+                          <span className="truncate">{tab.label}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={cn(
+                              'text-[10px] font-tabular px-2 py-0.5 rounded-full font-semibold',
+                              isActive
+                                ? 'bg-white/15 text-white'
+                                : 'bg-[#f4f2ef] text-[#59575c]'
+                            )}
+                          >
+                            {tab.badge}
+                          </span>
+                          <Check className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-[#d0d784] opacity-100' : 'opacity-0')} />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-        <button
-          type="button"
-          onClick={handleExportExcel}
-          disabled={isLoading || !report}
-          className={BANNER_PRIMARY_BTN}
-          title="Download Laporan Excel Mingguan Komprehensif"
-        >
-          <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#006041]" />
-          <span>Export Excel</span>
-        </button>
-      </MenuBanner>
+            <div className="flex flex-wrap items-center gap-2">
+              <BannerSelect
+                variant="surface"
+                align="right"
+                highlightSelected={false}
+                value={selectedWeekId}
+                onChange={handleWeekChange}
+                icon={Calendar}
+                disabled={isLoading || availableWeeks.length === 0}
+                placeholder="Belum Ada Data Pekan"
+                title="Pilih pekan analisa"
+                options={availableWeeks.map((w) => ({ value: w.id, label: w.label }))}
+              />
+
+              <button
+                type="button"
+                onClick={() => fetchWeeklyData(selectedWeekId, { forceRefresh: true })}
+                disabled={isLoading}
+                title="Segarkan data analisis"
+                className="h-9 w-9 inline-flex items-center justify-center rounded-full bg-white hover:bg-[#faf8f5] text-[#006041] border border-[#e6e2db] hover:border-[#006041]/35 shadow-2xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
+              >
+                <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
+              </button>
+            </div>
+          </>
+        }
+      />
 
       {/* Error state banner */}
       {error && (
@@ -1035,96 +1116,6 @@ export default function WeeklyAnalyticsView({
                     {formatTon(looMetrics.totalLooTon, { decimals: 1 })} T
                   </strong>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 3. SUB-TAB DROPDOWN TOOLBAR (Borderless, No Extra Card Wrapper) */}
-          <div ref={subTabMenuRef} className="flex flex-wrap items-center justify-between gap-3 pt-0.5 relative z-30">
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#787470] shrink-0">
-                <Filter className="w-3.5 h-3.5 text-[#006041]" />
-                Modul Analisis
-              </span>
-              <div className="relative w-full sm:w-[390px]">
-                <button
-                  type="button"
-                  onClick={() => setIsSubTabMenuOpen((prev) => !prev)}
-                  aria-haspopup="listbox"
-                  aria-expanded={isSubTabMenuOpen}
-                  className={cn(
-                    'w-full flex items-center justify-between gap-3 px-3.5 py-2 rounded-full border text-left transition-all duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#006041]/25 shadow-[0_2px_10px_rgba(0,0,0,0.04)]',
-                    isSubTabMenuOpen
-                      ? 'bg-white border-[#006041] shadow-[0_8px_20px_-10px_rgba(0,96,65,0.35)]'
-                      : 'bg-white border-[#e6e2db] hover:border-[#006041]/45'
-                  )}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-7 h-7 rounded-full bg-[#006041] text-[#d0d784] flex items-center justify-center shrink-0">
-                      <ActiveSubTabIcon className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="text-xs sm:text-sm font-bold text-[#222126] truncate">
-                      {activeSubTabItem.label}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[10px] sm:text-[11px] font-tabular font-bold px-2.5 py-0.5 rounded-full bg-[#e7f0ee] text-[#006041] border border-[#006041]/15">
-                      {activeSubTabItem.badge}
-                    </span>
-                    <ChevronDown
-                      className={cn(
-                        'w-4 h-4 text-[#59575c] transition-transform duration-150',
-                        isSubTabMenuOpen && 'rotate-180 text-[#006041]'
-                      )}
-                    />
-                  </div>
-                </button>
-
-                {isSubTabMenuOpen && (
-                  <div
-                    role="listbox"
-                    aria-label="Pilih Modul Analisis Mingguan"
-                    className="absolute left-0 right-0 sm:right-auto sm:w-[410px] top-full mt-2 max-h-[380px] overflow-y-auto rounded-[20px] bg-white border border-[#e6e2db] shadow-[0_18px_40px_-12px_rgba(34,33,38,0.18)] p-1.5 z-50 space-y-1"
-                  >
-                    {SUB_TABS.map((tab) => {
-                      const Icon = tab.icon;
-                      const isActive = activeSubTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="option"
-                          aria-selected={isActive}
-                          onClick={() => handleSelectSubTab(tab.id as WeeklySubTab)}
-                          className={cn(
-                            'w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[14px] text-xs transition-all duration-100 cursor-pointer text-left',
-                            isActive
-                              ? 'bg-[#006041] text-white font-bold shadow-[0_4px_12px_-4px_rgba(0,96,65,0.4)]'
-                              : 'text-[#222126] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold'
-                          )}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <Icon className={cn('w-4 h-4 shrink-0', isActive ? 'text-[#d0d784]' : 'text-[#8c8882]')} />
-                            <span className="truncate">{tab.label}</span>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span
-                              className={cn(
-                                'text-[10px] font-tabular px-2 py-0.5 rounded-full font-bold',
-                                isActive
-                                  ? 'bg-white/15 text-white border border-white/20'
-                                  : 'bg-[#faf8f5] text-[#59575c] border border-[#e6e2db]'
-                              )}
-                            >
-                              {tab.badge}
-                            </span>
-                            <Check className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-[#d0d784] opacity-100' : 'opacity-0')} />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             </div>
           </div>

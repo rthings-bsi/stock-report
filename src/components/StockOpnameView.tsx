@@ -50,7 +50,8 @@ import {
 import { CustomizableCard, CardWidth } from './CustomizableCard';
 import { tooltipStyleStrong, tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
-import { MenuBanner, BANNER_PRIMARY_BTN } from './MenuBanner';
+import { MenuBanner } from './MenuBanner';
+import { useRegisterHeaderExport } from './HeaderExportContext';
 import { VarianceKpiGrid } from './VarianceKpiGrid';
 
 ChartJS.register(...registerables);
@@ -361,6 +362,12 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
     const filename = `Report_Stock_Opname_Spindo_${new Date().toISOString().slice(0, 10)}.xlsx`;
     exportStockOpnameToExcel(filteredItems, summary, gudangRecap, filename);
   };
+
+  useRegisterHeaderExport({
+    label: 'Export Excel',
+    title: 'Ekspor data Stock Opname ke Excel',
+    onExport: handleExport,
+  });
 
   // ==========================================
   // CHART 1: AKURASI STO PER GUDANG (BAR)
@@ -1594,17 +1601,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         title="Stock Opname (STO) & Rekonsiliasi Actual vs SAP"
         icon={ClipboardCheck}
         watermark="stock opname"
-      >
-        <button
-          type="button"
-          onClick={handleExport}
-          title="Ekspor data ke Excel"
-          className={BANNER_PRIMARY_BTN}
-        >
-          <Download className="h-3.5 w-3.5 text-[#006041]" />
-          <span>Export Excel</span>
-        </button>
-      </MenuBanner>
+      />
 
       {/* 2. KPI Stat Cards */}
       <VarianceKpiGrid

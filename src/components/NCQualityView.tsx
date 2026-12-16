@@ -34,10 +34,9 @@ import { CustomizableCard, CardWidth } from './CustomizableCard';
 import {
   MenuBanner,
   BannerSelect,
-  BANNER_PRIMARY_BTN,
-  BANNER_RESET_BTN,
-  BANNER_SEGMENT_WRAP,
-  BANNER_SEGMENT_BTN,
+  SURFACE_RESET_BTN,
+  SURFACE_SEGMENT_WRAP,
+  SURFACE_SEGMENT_BTN,
 } from './MenuBanner';
 import { tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
@@ -1462,61 +1461,54 @@ export const NCQualityView: React.FC<NCQualityViewProps> = ({
         title="Stock Pipa Non Conformity (NC)"
         icon={ShieldAlert}
         watermark="kualitas nc"
-      >
-        <div className={BANNER_SEGMENT_WRAP}>
-          {(['ALL', 'LT', 'ST'] as const).map((t) => {
-            const isActive = selectedPipeType === t;
-            const label = t === 'ALL' ? 'All' : t;
-            return (
+        filterLabel="Filter"
+        filterBar={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className={SURFACE_SEGMENT_WRAP}>
+              {(['ALL', 'LT', 'ST'] as const).map((t) => {
+                const isActive = selectedPipeType === t;
+                const label = t === 'ALL' ? 'All' : t;
+                return (
+                  <button
+                    key={`nc-type-${t}`}
+                    type="button"
+                    onClick={() => setSelectedPipeType(t)}
+                    className={SURFACE_SEGMENT_BTN(isActive)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <BannerSelect
+              variant="surface"
+              value={selectedGudang}
+              onChange={setSelectedGudang}
+              icon={Warehouse}
+              title="Filter Gudang"
+              options={[
+                { value: 'ALL', label: `Semua Gudang (${availableGudangs.filter((g) => g !== 'ALL').length})` },
+                ...availableGudangs.filter((g) => g !== 'ALL').map((g) => ({ value: g, label: g })),
+              ]}
+            />
+
+            {(selectedGudang !== 'ALL' || selectedPipeType !== 'ALL') && (
               <button
-                key={`nc-type-${t}`}
                 type="button"
-                onClick={() => setSelectedPipeType(t)}
-                className={BANNER_SEGMENT_BTN(isActive)}
+                onClick={() => {
+                  setSelectedGudang('ALL');
+                  setSelectedPipeType('ALL');
+                }}
+                className={SURFACE_RESET_BTN}
               >
-                {label}
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Filter</span>
               </button>
-            );
-          })}
-        </div>
-
-        <BannerSelect
-          value={selectedGudang}
-          onChange={setSelectedGudang}
-          icon={Warehouse}
-          title="Filter Gudang"
-          options={[
-            { value: 'ALL', label: `Semua Gudang (${availableGudangs.filter((g) => g !== 'ALL').length})` },
-            ...availableGudangs.filter((g) => g !== 'ALL').map((g) => ({ value: g, label: g })),
-          ]}
-        />
-
-        {(selectedGudang !== 'ALL' || selectedPipeType !== 'ALL') && (
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedGudang('ALL');
-              setSelectedPipeType('ALL');
-            }}
-            className={BANNER_RESET_BTN}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Filter</span>
-          </button>
-        )}
-
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('nc_stock')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Stock NC"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
+            )}
+          </div>
+        }
+      />
 
       {isEmpty ? (
         <div className="rounded-md border border-dashed border-slate-300 bg-white p-10 text-center">

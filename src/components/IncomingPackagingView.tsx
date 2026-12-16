@@ -51,6 +51,7 @@ import {
   BANNER_PRIMARY_BTN,
   BANNER_GLASS_BTN,
 } from './MenuBanner';
+import { useRegisterHeaderExport } from './HeaderExportContext';
 
 interface IncomingPackagingViewProps {
   data?: IncomingPackagingItem[];
@@ -522,6 +523,13 @@ export const IncomingPackagingView: React.FC<IncomingPackagingViewProps> = ({
     }
   };
 
+  useRegisterHeaderExport({
+    label: 'Export Excel',
+    title: 'Download Spreadsheet Check Sheet Packaging (Excel)',
+    disabled: items.length === 0,
+    onExport: handleExportExcel,
+  });
+
   // Import from Excel file
   const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -722,28 +730,6 @@ export const IncomingPackagingView: React.FC<IncomingPackagingViewProps> = ({
             <Boxes className="h-3.5 w-3.5 text-[#d0d784]" strokeWidth={2} />
             <span className="hidden sm:inline">Standar Buffer</span>
             <span className="sm:hidden">Buffer</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={handleExportExcel}
-          className={BANNER_GLASS_BTN}
-          title="Download Spreadsheet Excel"
-        >
-          <Download className="h-3.5 w-3.5 text-[#d0d784]" strokeWidth={2} />
-          <span>Export</span>
-        </button>
-
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('packaging')}
-            className={BANNER_GLASS_BTN}
-            title="Lihat Analisis Mingguan untuk Packaging"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#d0d784]" />
-            <span>Analisa Mingguan</span>
           </button>
         )}
 

@@ -19,13 +19,13 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
-  ChevronDown,
+  Building2,
+  AlertTriangle,
   X,
-  Filter,
   RotateCcw
 } from 'lucide-react';
 import { CustomizableCard, CardWidth } from './CustomizableCard';
-import { MenuBanner, BANNER_PRIMARY_BTN } from './MenuBanner';
+import { MenuBanner, BannerSelect, SURFACE_RESET_BTN } from './MenuBanner';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
 
 ChartJS.register(...registerables);
@@ -457,114 +457,93 @@ export const DamagedPackagingView: React.FC<DamagedPackagingViewProps> = ({
         title="Data Temuan Packaging Rusak (NG)"
         icon={PackageX}
         watermark="packaging ng"
-      >
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('packaging')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Packaging"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
+        filterLabel="Filter"
+        filterBar={
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Search Input */}
+              <div className="relative min-w-[220px] sm:w-64">
+                <Search className="h-3.5 w-3.5 text-[#787470] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Cari package, serial, customer..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-9 w-full pl-9 pr-8 rounded-full border border-[#e6e2db] bg-[#faf8f5] hover:bg-white hover:border-[#006041]/35 text-xs text-[#1a4034] placeholder:text-[#8c8882] focus:bg-white focus:outline-none focus:border-[#006041] focus:ring-2 focus:ring-[#006041]/15 transition-all shadow-2xs"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-[#787470] hover:text-[#1a4034] hover:bg-[#e7f0ee] cursor-pointer"
+                    title="Hapus pencarian"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
 
-      {/* FILTER & SEARCH CONTROLS */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-3 sm:px-4 sm:py-3 rounded-xl border border-slate-200/90 shadow-2xs text-xs">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Search Input */}
-          <div className="relative min-w-[240px] sm:w-72">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Cari package, serial, customer..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-8 py-2 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 transition-all shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200 cursor-pointer"
-                title="Hapus pencarian"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-
-          {/* Filter Customer */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Customer:</span>
-            <div className="relative inline-flex items-center">
-              <select
+              {/* Filter Customer */}
+              <BannerSelect
+                variant="surface"
                 value={selectedCustomer}
-                onChange={(e) => setSelectedCustomer(e.target.value)}
-                className="pl-3 pr-8 py-2 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-800 cursor-pointer focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 transition-all appearance-none max-w-[210px] truncate shadow-2xs"
-              >
-                <option value="ALL">Semua Customer</option>
-                {customerList.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-            </div>
-          </div>
+                onChange={setSelectedCustomer}
+                icon={Building2}
+                title="Filter Customer"
+                options={[
+                  { value: 'ALL', label: 'Semua Customer' },
+                  ...customerList.map((c) => ({ value: c, label: c })),
+                ]}
+              />
 
-          {/* Filter Defect Category */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Defect:</span>
-            <div className="relative inline-flex items-center">
-              <select
+              {/* Filter Defect Category */}
+              <BannerSelect
+                variant="surface"
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                className="pl-3 pr-8 py-2 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-800 cursor-pointer focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 transition-all appearance-none shadow-2xs"
-              >
-                <option value="ALL">Semua Defect</option>
-                <option value="Slot">Slot</option>
-                <option value="Dinding">Dinding</option>
-                <option value="Rangka">Rangka</option>
-                <option value="Kaki">Kaki</option>
-                <option value="Pengait">Pengait</option>
-                <option value="Label Item">Label Item</option>
-                <option value="Limbah">Limbah</option>
-              </select>
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
+                onChange={setSelectedCategory}
+                icon={AlertTriangle}
+                title="Filter Jenis Defect"
+                options={[
+                  { value: 'ALL', label: 'Semua Defect' },
+                  { value: 'Slot', label: 'Slot' },
+                  { value: 'Dinding', label: 'Dinding' },
+                  { value: 'Rangka', label: 'Rangka' },
+                  { value: 'Kaki', label: 'Kaki' },
+                  { value: 'Pengait', label: 'Pengait' },
+                  { value: 'Label Item', label: 'Label Item' },
+                  { value: 'Limbah', label: 'Limbah' },
+                ]}
+              />
+
+              {/* Reset Filters button */}
+              {(selectedCustomer !== 'ALL' || selectedCategory !== 'ALL' || searchQuery !== '') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCustomer('ALL');
+                    setSelectedCategory('ALL');
+                    setSearchQuery('');
+                  }}
+                  className={SURFACE_RESET_BTN}
+                  title="Reset semua filter"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Filter</span>
+                </button>
+              )}
             </div>
-          </div>
 
-          {/* Reset Filters button */}
-          {(selectedCustomer !== 'ALL' || selectedCategory !== 'ALL' || searchQuery !== '') && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCustomer('ALL');
-                setSelectedCategory('ALL');
-                setSearchQuery('');
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-all cursor-pointer"
-              title="Reset semua filter"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Reset</span>
-            </button>
-          )}
-        </div>
-
-        {/* Filtered Counter Badge */}
-        <div className="flex items-center self-end lg:self-center">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/90 text-xs text-slate-600">
-            <span className="text-slate-500">Total terfilter:</span>
-            <span className="font-bold font-mono text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200 shadow-2xs">
-              {filteredData.length}
-            </span>
-            <span className="text-slate-500">unit</span>
-          </div>
-        </div>
-      </div>
+            {/* Filtered Counter Badge */}
+            <div className="h-9 inline-flex items-center gap-1.5 px-3 rounded-full bg-[#f4f2ef] border border-[#e6e2db] text-xs text-[#59575c] shrink-0">
+              <span>Terfilter:</span>
+              <span className="font-extrabold font-tabular text-[#006041] bg-white px-2 py-0.5 rounded-full border border-[#e6e2db] shadow-2xs">
+                {filteredData.length}
+              </span>
+              <span>unit</span>
+            </div>
+          </>
+        }
+      />
 
       {/* CHARTS & DETAIL TABLE GRID */}
       <div className="grid grid-cols-1 md:grid-cols-12 lg:grid-cols-12 gap-5">

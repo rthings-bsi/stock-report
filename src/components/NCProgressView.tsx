@@ -68,11 +68,10 @@ import { CustomizableCard, CardWidth } from './CustomizableCard';
 import {
   MenuBanner,
   BannerSelect,
-  BANNER_PRIMARY_BTN,
-  BANNER_GLASS_BTN,
-  BANNER_SEGMENT_WRAP,
-  BANNER_SEGMENT_BTN,
+  SURFACE_SEGMENT_WRAP,
+  SURFACE_SEGMENT_BTN,
 } from './MenuBanner';
+import { useRegisterHeaderExport } from './HeaderExportContext';
 import { tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
 
@@ -614,6 +613,12 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     exportNCProgressToExcel(cleanTransactions, pipeline, summary);
   };
 
+  useRegisterHeaderExport({
+    label: 'Export Excel',
+    title: 'Ekspor data Progres NC & Repair ke Excel',
+    onExport: handleExportExcel,
+  });
+
   const handleProcessImportText = () => {
     if (!pasteText || !pasteText.trim()) {
       setImportError('Silakan tempel (paste) data transaksi SAP atau teks TSV terlebih dahulu.');
@@ -972,71 +977,54 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
         title="Monitoring Progres NC & Repair"
         icon={GitFork}
         watermark="progres nc"
-      >
-        <BannerSelect
-          value={selectedGudang}
-          onChange={(val) => {
-            setSelectedGudang(val);
-            if (activeChartFilter) {
-              if (val === 'ALL') {
-                setActiveChartFilter(null);
-              } else {
-                setActiveChartFilter({ ...activeChartFilter, gudang: val });
-              }
-            }
-          }}
-          icon={Building2}
-          title="Filter Berdasarkan Gudang"
-          ariaLabel="Filter Berdasarkan Gudang"
-          highlightSelected={true}
-          options={[
-            { value: 'ALL', label: 'Semua Gudang' },
-            ...gudangList.map((g) => ({ value: g, label: g })),
-          ]}
-        />
+        filterLabel="Filter"
+        filterBar={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className={SURFACE_SEGMENT_WRAP}>
+              {(['ALL', 'LT', 'ST'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setSelectedPipeType(t)}
+                  title={
+                    t === 'LT'
+                      ? 'Pipa LT (Panjang ≥ 3000 mm)'
+                      : t === 'ST'
+                      ? 'Pipa ST (Panjang < 3000 mm)'
+                      : undefined
+                  }
+                  className={SURFACE_SEGMENT_BTN(selectedPipeType === t)}
+                >
+                  {t === 'ALL' ? 'All' : t}
+                </button>
+              ))}
+            </div>
 
-        <div className={BANNER_SEGMENT_WRAP}>
-          {(['ALL', 'LT', 'ST'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setSelectedPipeType(t)}
-              title={
-                t === 'LT'
-                  ? 'Pipa LT (Panjang ≥ 3000 mm)'
-                  : t === 'ST'
-                  ? 'Pipa ST (Panjang < 3000 mm)'
-                  : undefined
-              }
-              className={BANNER_SEGMENT_BTN(selectedPipeType === t)}
-            >
-              {t === 'ALL' ? 'All' : t}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={handleExportExcel}
-          title="Ekspor data ke Excel"
-          className={BANNER_GLASS_BTN}
-        >
-          <Download className="h-3.5 w-3.5 text-[#d0d784]" />
-          <span className="hidden sm:inline">Ekspor Excel</span>
-        </button>
-
-        {onNavigateToWeekly && (
-          <button
-            type="button"
-            onClick={() => onNavigateToWeekly('nc_progress')}
-            className={BANNER_PRIMARY_BTN}
-            title="Lihat Analisis Mingguan untuk Progres NC & Repair"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#006041]" />
-            <span>Analisa Mingguan</span>
-          </button>
-        )}
-      </MenuBanner>
+            <BannerSelect
+              variant="surface"
+              value={selectedGudang}
+              onChange={(val) => {
+                setSelectedGudang(val);
+                if (activeChartFilter) {
+                  if (val === 'ALL') {
+                    setActiveChartFilter(null);
+                  } else {
+                    setActiveChartFilter({ ...activeChartFilter, gudang: val });
+                  }
+                }
+              }}
+              icon={Building2}
+              title="Filter Berdasarkan Gudang"
+              ariaLabel="Filter Berdasarkan Gudang"
+              highlightSelected={true}
+              options={[
+                { value: 'ALL', label: 'Semua Gudang' },
+                ...gudangList.map((g) => ({ value: g, label: g })),
+              ]}
+            />
+          </div>
+        }
+      />
 
       {/* CUSTOMIZABLE CARDS GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
