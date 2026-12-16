@@ -15,7 +15,10 @@ import { WarehouseCapacityConfig } from '../types/warehouse';
 interface UploadModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onDataParsed: (newState: ParsedWarehouseState) => void;
+  onDataParsed: (
+    newState: ParsedWarehouseState,
+    onProgress?: (statusText: string) => void
+  ) => Promise<void> | void;
   userPermissions?: RolePermissions;
   isAdmin?: boolean;
   capacityConfig?: WarehouseCapacityConfig;
@@ -176,6 +179,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [auditSLocFile, setAuditSLocFile] = useState<File | null>(null);
   const [mb51File, setMb51File] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const canUploadPipe = isAdmin || Boolean(userPermissions?.canUploadPipe ?? userPermissions?.canUploadSAP ?? true);
@@ -223,6 +227,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     }
 
     setIsLoading(true);
+    setUploadStatus('Membaca & memproses file Excel...');
     setErrorMsg(null);
 
     try {
@@ -496,7 +501,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       parsedResult.snapshotKey = `snap_${chosenDate}`;
       parsedResult.targetDate = chosenDate;
 
-      onDataParsed(parsedResult);
+      setUploadStatus('Menyimpan data ke server database...');
+      await onDataParsed(parsedResult, (msg) => setUploadStatus(msg));
+
+      // Bersihkan pilihan file setelah sinkronisasi server benar-benar selesai
+      setPipeFile(null);
+      setCoilFile(null);
+      setLooFile(null);
+      setPackagingFile(null);
+      setIncomingFile(null);
+      setStoFile(null);
+      setAuditSLocFile(null);
+      setMb51File(null);
       onClose();
     } catch (err: unknown) {
       console.error('Upload Error:', err);
@@ -506,6 +522,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       setErrorMsg(msg);
     } finally {
       setIsLoading(false);
+      setUploadStatus('');
     }
   };
 
@@ -524,8 +541,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
+            disabled={isLoading}
             onClick={onClose}
-            className="rounded-full p-1.5 text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041] transition-colors cursor-pointer"
+            className="rounded-full p-1.5 text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -663,9 +682,14 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-between border-t border-[#efece6] bg-[#faf8f5] px-5 py-3 shrink-0">
-          <div className="text-xs text-[#787470] font-medium">
-            {selectedCount > 0 ? (
+        <div className="flex items-center justify-between gap-2 border-t border-[#efece6] bg-[#faf8f5] px-5 py-3 shrink-0">
+          <div className="text-xs text-[#787470] font-medium min-w-0 truncate">
+            {isLoading && uploadStatus ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[10.5px] max-w-full truncate">
+                <Loader2 className="w-3 h-3 animate-spin shrink-0 text-amber-700" />
+                <span className="truncate">{uploadStatus}</span>
+              </span>
+            ) : selectedCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#e7f0ee] text-[#006041] border border-[#cde0d9] font-bold text-[10.5px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#006041]"></span>
                 {selectedCount} file dipilih
@@ -674,11 +698,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               <span className="text-[#9d9992] text-[11px]">Belum ada file dipilih</span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              disabled={isLoading}
               onClick={onClose}
-              className="rounded-full border border-[#e6e2db] bg-white px-4 py-1.5 text-xs font-bold text-[#3d3c42] hover:bg-[#f4f2ef] hover:text-[#1a4034] cursor-pointer transition-colors"
+              className="rounded-full border border-[#e6e2db] bg-white px-4 py-1.5 text-xs font-bold text-[#3d3c42] hover:bg-[#f4f2ef] hover:text-[#1a4034] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
               Batal
             </button>
@@ -691,7 +716,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               {isLoading ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#d0d784]" />
-                  <span>Mengupload...</span>
+                  <span>Menyimpan...</span>
                 </>
               ) : (
                 <>

@@ -878,7 +878,10 @@ export default function Home() {
   };
 
   // Handle new parsed data from Excel and auto-save
-  const handleDataParsed = async (newState: ParsedWarehouseState) => {
+  const handleDataParsed = async (
+    newState: ParsedWarehouseState,
+    onProgress?: (statusText: string) => void
+  ) => {
     let currentSaved: Partial<ParsedWarehouseState> = {};
     try {
       const localSaved = localStorage.getItem('spindo_warehouse_saved_state');
@@ -990,7 +993,6 @@ export default function Home() {
     setLastUpdated(nowStr);
     setIsCustomData(true);
     setSelectedSnapshotKey(snapshotKey);
-    setIsUploadOpen(false);
 
     const mergedFullState: ParsedWarehouseState = {
       pipeCapacities: nextPipeCapacities,
@@ -1015,7 +1017,8 @@ export default function Home() {
       uploadedCategories: newState.uploadedCategories,
     };
 
-    // 1. Simpan ke database server (Prioritas utama)
+    // 1. Simpan ke database server (Prioritas utama — tunggu selesai sebelum modal ditutup)
+    setIsSaving(true);
     const syncErrors: string[] = [];
     try {
       // Pisahkan modul besar (STO, Audit SLoc, Progres NC, Produktivitas) agar main warehouse POST tidak melampaui limit payload Vercel (4.5 MB)
@@ -1027,30 +1030,102 @@ export default function Home() {
       }
       const hasOtherModulesToPost = hasPipe || hasCoil || hasLoo || hasDamagedPkg || hasIncomingPkg;
 
-      if (hasOtherModulesToPost) {
-        const res = await fetch('/api/warehouse', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(mainPostState),
-        });
+      // Tahap 1 (Paralel): Simpan snapshot utama, Produktivitas MB51, dan Incoming Packaging sekaligus
+      // agar Produktivitas MB51 tidak terblokir menunggu loop panjang Progres NC.
+      onProgress?.(
+        hasProductivity
+          ? 'Menyimpan data gudang & Produktivitas MB51...'
+          : 'Menyimpan data gudang ke server...'
+      );
 
-        const resJson = await res.json().catch(() => null);
-        if (!res.ok || !resJson?.success) {
-          const errText = resJson?.error || `HTTP ${res.status}`;
-          console.error('Server save error:', resJson || errText);
-          syncErrors.push(`Gagal menyimpan data gudang ke server: ${errText}`);
-        } else if (Array.isArray(resJson.looSTData) && Array.isArray(resJson.looLTData)) {
-          // Sinkronkan hasil merge otoritatif server (terutama saat upload parsial Pipa/LOO lintas snapshot)
-          setLooSTData(resJson.looSTData);
-          setLooLTData(resJson.looLTData);
-          mergedFullState.looSTData = resJson.looSTData;
-          mergedFullState.looLTData = resJson.looLTData;
-        }
+      const stage1Tasks: Promise<void>[] = [];
+
+      if (hasOtherModulesToPost) {
+        stage1Tasks.push(
+          (async () => {
+            const res = await fetch('/api/warehouse', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(mainPostState),
+            });
+
+            const resJson = await res.json().catch(() => null);
+            if (!res.ok || !resJson?.success) {
+              const errText = resJson?.error || `HTTP ${res.status}`;
+              console.error('Server save error:', resJson || errText);
+              syncErrors.push(`Gagal menyimpan data gudang ke server: ${errText}`);
+            } else if (Array.isArray(resJson.looSTData) && Array.isArray(resJson.looLTData)) {
+              // Sinkronkan hasil merge otoritatif server (terutama saat upload parsial Pipa/LOO lintas snapshot)
+              setLooSTData(resJson.looSTData);
+              setLooLTData(resJson.looLTData);
+              mergedFullState.looSTData = resJson.looSTData;
+              mergedFullState.looLTData = resJson.looLTData;
+            }
+          })()
+        );
       }
 
-      // Jika file STO baru diunggah, simpan ke endpoint modul STO terpisah
+      if (hasProductivity && newState.productivityData) {
+        const prodDataset = newState.productivityData;
+        stage1Tasks.push(
+          (async () => {
+            const prodChunks = splitMB51DatasetChunks(prodDataset);
+            let prodOk = true;
+            for (let idx = 0; idx < prodChunks.length; idx++) {
+              if (prodChunks.length > 1) {
+                onProgress?.(`Menyimpan Produktivitas MB51 (${idx + 1}/${prodChunks.length})...`);
+              }
+              const prodRes = await fetch('/api/productivity', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'save_dataset',
+                  dataset: prodChunks[idx],
+                  targetDate: newState.targetDate,
+                  minimalResponse: true,
+                }),
+              });
+              const prodJson = await prodRes.json().catch(() => null);
+              if (!prodRes.ok || !prodJson?.success || String(prodJson?.persisted?.supabase || '').startsWith('error:')) {
+                const errText = prodJson?.error || prodJson?.persisted?.supabase || `HTTP ${prodRes.status}`;
+                syncErrors.push(
+                  `Produktivitas MB51 gagal disimpan ke server${prodChunks.length > 1 ? ` (bagian ${idx + 1}/${prodChunks.length})` : ''}: ${errText}`
+                );
+                prodOk = false;
+                break;
+              }
+            }
+            if (prodOk) {
+              clearProductivityCache();
+              setProductivityRefreshKey((prev) => prev + 1);
+            }
+          })()
+        );
+      }
+
+      if (hasIncomingPkg && newState.incomingPackagingData) {
+        const incomingData = newState.incomingPackagingData;
+        stage1Tasks.push(
+          (async () => {
+            const incRes = await fetch('/api/incoming-packaging', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(incomingData),
+            });
+            const incJson = await incRes.json().catch(() => null);
+            if (!incRes.ok || (incJson && incJson.success === false)) {
+              syncErrors.push(`Gagal menyimpan Incoming Packaging: ${incJson?.error || `HTTP ${incRes.status}`}`);
+            }
+          })()
+        );
+      }
+
+      await Promise.all(stage1Tasks);
+
+      // Tahap 2: Modul terpisah berukuran besar (STO, Audit SLoc, dan Progres NC per chunk)
       if (hasSTO && newState.stoData && newState.stoData.length > 0) {
-        await fetch('/api/warehouse?module=sto', {
+        onProgress?.('Menyimpan data Stock Opname (STO)...');
+        const stoRes = await fetch('/api/warehouse?module=sto', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1060,11 +1135,15 @@ export default function Home() {
             stoData: newState.stoData,
           }),
         });
+        const stoJson = await stoRes.json().catch(() => null);
+        if (!stoRes.ok || !stoJson?.success) {
+          syncErrors.push(`Gagal menyimpan data STO: ${stoJson?.error || `HTTP ${stoRes.status}`}`);
+        }
       }
 
-      // Jika file Audit SLoc baru diunggah, simpan ke endpoint modul audit_sloc terpisah
       if (hasAuditSLoc && newState.auditSLocData && newState.auditSLocData.length > 0) {
-        await fetch('/api/warehouse?module=audit_sloc', {
+        onProgress?.('Menyimpan data Audit SLoc...');
+        const auditRes = await fetch('/api/warehouse?module=audit_sloc', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1074,6 +1153,10 @@ export default function Home() {
             auditSLocData: newState.auditSLocData,
           }),
         });
+        const auditJson = await auditRes.json().catch(() => null);
+        if (!auditRes.ok || !auditJson?.success) {
+          syncErrors.push(`Gagal menyimpan data Audit SLoc: ${auditJson?.error || `HTTP ${auditRes.status}`}`);
+        }
       }
 
       // Jika data Progres NC & Repair diunggah, kirim terpisah per chunk agar aman dari limit payload 4.5MB Vercel
@@ -1081,6 +1164,7 @@ export default function Home() {
         const NC_CHUNK_SIZE = 1000;
         const totalChunks = Math.ceil(newState.ncProgressData.length / NC_CHUNK_SIZE);
         for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+          onProgress?.(`Menyimpan Progres NC & Repair (${chunkIndex + 1}/${totalChunks})...`);
           const chunk = newState.ncProgressData.slice(
             chunkIndex * NC_CHUNK_SIZE,
             (chunkIndex + 1) * NC_CHUNK_SIZE
@@ -1106,83 +1190,47 @@ export default function Home() {
         }
       }
 
-      // Jika file Produktivitas MB51 baru diunggah, simpan ke endpoint /api/productivity per chunk (<4.5MB Vercel)
-      if (hasProductivity && newState.productivityData) {
-        const prodChunks = splitMB51DatasetChunks(newState.productivityData);
-        let prodOk = true;
-        for (let idx = 0; idx < prodChunks.length; idx++) {
-          const prodRes = await fetch('/api/productivity', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'save_dataset',
-              dataset: prodChunks[idx],
-              targetDate: newState.targetDate,
-              minimalResponse: true,
-            }),
-          });
-          const prodJson = await prodRes.json().catch(() => null);
-          if (!prodRes.ok || !prodJson?.success || String(prodJson?.persisted?.supabase || '').startsWith('error:')) {
-            const errText = prodJson?.error || prodJson?.persisted?.supabase || `HTTP ${prodRes.status}`;
-            syncErrors.push(
-              `Produktivitas MB51 gagal disimpan ke server${prodChunks.length > 1 ? ` (bagian ${idx + 1}/${prodChunks.length})` : ''}: ${errText}`
-            );
-            prodOk = false;
-            break;
-          }
-        }
-        if (prodOk) {
-          clearProductivityCache();
-          setProductivityRefreshKey((prev) => prev + 1);
-        }
-      }
+      clearWeeklyAnalyticsCache();
+      setWeeklyRefreshKey((prev) => prev + 1);
 
-      if (hasIncomingPkg && newState.incomingPackagingData) {
-        await fetch('/api/incoming-packaging', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newState.incomingPackagingData),
-        });
+      // 2. Cache snapshot key dan state ke LocalStorage (Diisolasi agar aman dari QuotaExceededError)
+      try {
+        localStorage.setItem('spindo_selected_snapshot_key', snapshotKey);
+      } catch {}
+      try {
+        // Omit modul besar (>1MB: STO, Audit SLoc, Progres NC) dari spindo_warehouse_saved_state agar tidak melampaui kuota 5MB LocalStorage
+        const cacheableState = { ...mergedFullState, stoData: [], auditSLocData: [], ncProgressData: [] };
+        localStorage.setItem('spindo_warehouse_saved_state', JSON.stringify(cacheableState));
+      } catch (lsErr) {
+        console.warn('LocalStorage quota exceeded (data tetap aman di server database):', lsErr);
+      }
+      try {
+        sessionStorage.removeItem('spindo_sto_cache');
+        if (nextStoData && nextStoData.length > 0) {
+          sessionStorage.setItem(`spindo_sto_cache_${snapshotKey}`, JSON.stringify(nextStoData));
+        } else {
+          sessionStorage.removeItem(`spindo_sto_cache_${snapshotKey}`);
+        }
+      } catch {}
+      if (nextAuditSLocData && nextAuditSLocData.length > 0) {
+        try {
+          sessionStorage.setItem(`spindo_audit_sloc_cache_${snapshotKey}`, JSON.stringify(nextAuditSLocData));
+          sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(nextAuditSLocData));
+        } catch {}
       }
 
       if (syncErrors.length > 0) {
-        alert(syncErrors.join('\n'));
-      } else {
-        setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 3000);
+        throw new Error(syncErrors.join('\n'));
       }
-      clearWeeklyAnalyticsCache();
-      setWeeklyRefreshKey((prev) => prev + 1);
+
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error('Failed to sync uploaded data to server:', err);
-      alert(`Gagal menyinkronkan data upload ke server: ${errMsg}`);
-    }
-
-    // 2. Cache snapshot key dan state ke LocalStorage (Diisolasi agar aman dari QuotaExceededError)
-    try {
-      localStorage.setItem('spindo_selected_snapshot_key', snapshotKey);
-    } catch {}
-    try {
-      // Omit modul besar (>1MB: STO, Audit SLoc, Progres NC) dari spindo_warehouse_saved_state agar tidak melampaui kuota 5MB LocalStorage
-      const cacheableState = { ...mergedFullState, stoData: [], auditSLocData: [], ncProgressData: [] };
-      localStorage.setItem('spindo_warehouse_saved_state', JSON.stringify(cacheableState));
-    } catch (lsErr) {
-      console.warn('LocalStorage quota exceeded (data tetap aman di server database):', lsErr);
-    }
-    try {
-      sessionStorage.removeItem('spindo_sto_cache');
-      if (nextStoData && nextStoData.length > 0) {
-        sessionStorage.setItem(`spindo_sto_cache_${snapshotKey}`, JSON.stringify(nextStoData));
-      } else {
-        sessionStorage.removeItem(`spindo_sto_cache_${snapshotKey}`);
-      }
-    } catch {}
-    if (nextAuditSLocData && nextAuditSLocData.length > 0) {
-      try {
-        sessionStorage.setItem(`spindo_audit_sloc_cache_${snapshotKey}`, JSON.stringify(nextAuditSLocData));
-        sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(nextAuditSLocData));
-      } catch {}
+      throw new Error(errMsg);
+    } finally {
+      setIsSaving(false);
     }
   };
 

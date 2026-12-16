@@ -1008,7 +1008,7 @@ export default function ProductivityView({
           body: JSON.stringify({
             action: 'save_dataset',
             dataset: chunks[i],
-            minimalResponse: i < chunks.length - 1,
+            minimalResponse: true,
           }),
         });
         const json = await res.json().catch(() => null);
@@ -1017,24 +1017,33 @@ export default function ProductivityView({
         }
         lastJson = json;
       }
-      const finalDataset = lastJson?.dataset;
-      if (finalDataset) {
-        setDataset(finalDataset);
-        setHourlyLoaded(true);
-        if (headcount) {
-          setProductivityCacheEntry({
-            dataset: finalDataset,
-            headcount,
-            hourlyLoaded: true,
-            fetchedAt: Date.now(),
-          });
-        } else {
-          clearProductivityCache();
-        }
-      } else {
-        clearProductivityCache();
-      }
+
+      // Ambil ulang dataset terbaru secara ringan (tanpa hourlyRecords agar selalu di bawah limit 4.5MB Vercel)
+      clearProductivityCache();
       clearWeeklyAnalyticsCache();
+      let finalDataset: MB51Dataset | null = null;
+      try {
+        const refreshRes = await fetch('/api/productivity?include_hourly=false', { cache: 'no-store' });
+        const refreshJson = await refreshRes.json().catch(() => null);
+        if (refreshRes.ok && refreshJson?.success && refreshJson?.dataset) {
+          finalDataset = refreshJson.dataset;
+          const isHourlyIncluded = !refreshJson.hourlyOmitted || !refreshJson.hasHourlyRecords;
+          setDataset(refreshJson.dataset);
+          if (refreshJson.headcount) setHeadcount(refreshJson.headcount);
+          setHourlyLoaded(isHourlyIncluded);
+          if (refreshJson.headcount || headcount) {
+            setProductivityCacheEntry({
+              dataset: refreshJson.dataset,
+              headcount: refreshJson.headcount || headcount!,
+              hourlyLoaded: isHourlyIncluded,
+              fetchedAt: Date.now(),
+            });
+          }
+        }
+      } catch (refreshErr) {
+        console.warn('Post-upload productivity refresh warning:', refreshErr);
+      }
+
       const uploadedDates: string[] =
         parsedDataset.tanggalKerjaDates?.length
           ? parsedDataset.tanggalKerjaDates
@@ -1042,7 +1051,7 @@ export default function ProductivityView({
       const serverDates: string[] =
         finalDataset?.tanggalKerjaDates?.length
           ? finalDataset.tanggalKerjaDates
-          : finalDataset?.postingDates || [];
+          : finalDataset?.postingDates || lastJson?.tanggalKerjaDates || lastJson?.postingDates || [];
       const isSingleDaySapSplit =
         (parsedDataset.postingDates?.length || 0) === 1 && (parsedDataset.tanggalKerjaDates?.length || 0) > 1;
       const latestUploadedDate = uploadedDates[uploadedDates.length - 1] || serverDates[serverDates.length - 1];
@@ -1052,7 +1061,7 @@ export default function ProductivityView({
         handleDateSelect(latestUploadedDate);
       }
       setShowUploadModal(false);
-      showToast(`Berhasil memuat ${(finalDataset?.totalRowsRead ?? parsedDataset.totalRowsRead).toLocaleString('id-ID')} baris transaksi MB51`);
+      showToast(`Berhasil memuat ${(lastJson?.totalRowsRead ?? finalDataset?.totalRowsRead ?? parsedDataset.totalRowsRead).toLocaleString('id-ID')} baris transaksi MB51`);
     } catch (err: any) {
       setUploadError(err?.message || 'Gagal mengunggah file MB51');
     } finally {
