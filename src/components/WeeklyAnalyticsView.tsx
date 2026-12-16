@@ -57,6 +57,17 @@ import {
   WeeklyPeriod,
   WeeklyReportData,
 } from '@/lib/weeklyAnalytics';
+import {
+  WEEKLY_DEFAULT_CACHE_KEY,
+  WeeklyCacheEntry,
+  clearWeeklyAnalyticsCache,
+  getFreshWeeklyCache,
+  getLastSelectedWeeklyId,
+  getWeeklyCacheVersion,
+  setLastSelectedWeeklyId,
+  setWeeklyCacheEntry,
+  setWeeklyCacheVersion,
+} from '@/lib/weeklyCache';
 import { exportWeeklyAnalyticsToExcel } from '@/lib/exportWeeklyExcel';
 import { cn, formatTon, formatQty, formatPercent } from '@/lib/utils';
 import { tooltipStyleStrong } from '@/lib/chartTheme';
@@ -98,6 +109,7 @@ ChartJS.register(
 
 export interface WeeklyAnalyticsViewProps {
   onOpenUploadModal?: () => void;
+  refreshTrigger?: number;
   pipeCapacities?: WarehousePipeCapacity[];
   fastSlowData?: FastSlowPipe[];
   coilStripData?: CoilStripArea[];
@@ -214,6 +226,7 @@ function WeeklyMetricStrip({
 
 export default function WeeklyAnalyticsView({
   onOpenUploadModal,
+  refreshTrigger,
   pipeCapacities = [],
   fastSlowData = [],
   coilStripData = [],
@@ -232,14 +245,23 @@ export default function WeeklyAnalyticsView({
   activeWeeklySubTab,
   onWeeklySubTabChange,
 }: WeeklyAnalyticsViewProps) {
-  const [availableWeeks, setAvailableWeeks] = useState<WeeklyPeriod[]>([]);
-  const [selectedWeekId, setSelectedWeekId] = useState<string>('');
-  const [report, setReport] = useState<WeeklyReportData | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const cachedVersion = getWeeklyCacheVersion();
+  const isVersionStale =
+    refreshTrigger !== undefined &&
+    cachedVersion !== undefined &&
+    cachedVersion !== refreshTrigger;
+  const initialCacheKey = getLastSelectedWeeklyId() || WEEKLY_DEFAULT_CACHE_KEY;
+  const initialCached = !isVersionStale ? getFreshWeeklyCache(initialCacheKey) : null;
+
+  const [availableWeeks, setAvailableWeeks] = useState<WeeklyPeriod[]>(() => initialCached?.availableWeeks || []);
+  const [selectedWeekId, setSelectedWeekId] = useState<string>(() => initialCached?.selectedWeek || '');
+  const [report, setReport] = useState<WeeklyReportData | null>(() => initialCached?.report || null);
+  const [isLoading, setIsLoading] = useState<boolean>(() => !initialCached);
   const [error, setError] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<WeeklySubTab>(() => normalizeWeeklySubTab(activeWeeklySubTab));
   const [isSubTabMenuOpen, setIsSubTabMenuOpen] = useState<boolean>(false);
   const subTabMenuRef = useRef<HTMLDivElement>(null);
+  const requestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (activeWeeklySubTab) {
@@ -286,8 +308,27 @@ export default function WeeklyAnalyticsView({
     setTimeout(() => setToastMsg(null), 3500);
   };
 
-  // Fetch data mingguan dari API /api/weekly
-  const fetchWeeklyData = async (weekId?: string) => {
+  // Fetch data mingguan dari API /api/weekly dengan cache per-pekan
+  const fetchWeeklyData = async (weekId?: string, options?: { forceRefresh?: boolean }) => {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const cacheKey = weekId || WEEKLY_DEFAULT_CACHE_KEY;
+
+    if (forceRefresh) {
+      clearWeeklyAnalyticsCache();
+    } else {
+      const cached = getFreshWeeklyCache(cacheKey);
+      if (cached) {
+        setAvailableWeeks(cached.availableWeeks);
+        setSelectedWeekId(cached.selectedWeek);
+        setReport(cached.report);
+        setError(null);
+        setIsLoading(false);
+        if (cached.selectedWeek) setLastSelectedWeeklyId(cached.selectedWeek);
+        return;
+      }
+    }
+
+    const reqId = ++requestSeqRef.current;
     setIsLoading(true);
     setError(null);
     try {
@@ -301,23 +342,54 @@ export default function WeeklyAnalyticsView({
         throw new Error(json.error || 'Gagal memproses data mingguan');
       }
 
-      setAvailableWeeks(json.availableWeeks || []);
-      setSelectedWeekId(json.selectedWeek || '');
-      setReport(json.report || null);
+      if (reqId !== requestSeqRef.current) return;
+
+      const entry: WeeklyCacheEntry = {
+        availableWeeks: json.availableWeeks || [],
+        selectedWeek: json.selectedWeek || '',
+        report: json.report || null,
+        fetchedAt: Date.now(),
+      };
+      if (entry.selectedWeek) {
+        setWeeklyCacheEntry(entry.selectedWeek, entry);
+        setLastSelectedWeeklyId(entry.selectedWeek);
+      }
+      if (!weekId) {
+        setWeeklyCacheEntry(WEEKLY_DEFAULT_CACHE_KEY, entry);
+      }
+
+      setAvailableWeeks(entry.availableWeeks);
+      setSelectedWeekId(entry.selectedWeek);
+      setReport(entry.report);
     } catch (err: any) {
+      if (reqId !== requestSeqRef.current) return;
       console.error('Error fetching weekly analytics:', err);
       setError(err?.message || 'Terjadi kesalahan sistem saat memuat data mingguan');
     } finally {
-      setIsLoading(false);
+      if (reqId === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchWeeklyData();
-  }, []);
+    const prevVersion = getWeeklyCacheVersion();
+    if (refreshTrigger !== undefined && prevVersion !== refreshTrigger) {
+      const hadPreviousVersion = prevVersion !== undefined;
+      setWeeklyCacheVersion(refreshTrigger);
+      if (hadPreviousVersion) {
+        clearWeeklyAnalyticsCache();
+        fetchWeeklyData(selectedWeekId || undefined, { forceRefresh: true });
+        return;
+      }
+    }
+    fetchWeeklyData(getLastSelectedWeeklyId() || undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshTrigger]);
 
   const handleWeekChange = (newWeekId: string) => {
     setSelectedWeekId(newWeekId);
+    setLastSelectedWeeklyId(newWeekId);
     fetchWeeklyData(newWeekId);
   };
 
@@ -735,7 +807,7 @@ export default function WeeklyAnalyticsView({
 
         <button
           type="button"
-          onClick={() => fetchWeeklyData(selectedWeekId)}
+          onClick={() => fetchWeeklyData(selectedWeekId, { forceRefresh: true })}
           disabled={isLoading}
           title="Segarkan data analisis"
           className={BANNER_ICON_BTN}

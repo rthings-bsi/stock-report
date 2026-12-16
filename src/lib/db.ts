@@ -191,7 +191,7 @@ if (typeof window === 'undefined' && !process.env.VERCEL && process.env.NEXT_RUN
             viewProgressNC: true, viewCapacitySettings: true, viewSTO: true, viewAuditSLoc: true,
             viewUserManagement: true, viewBackupArchive: true, canUploadSAP: true,
             canUploadPipe: true, canUploadCoil: true, canUploadLoo: true, canUploadDamagedPkg: true, canUploadIncomingPkg: true,
-            canUploadProgressNC: true, canUploadSTO: true, canUploadAuditSLoc: true,
+            canUploadProgressNC: true, canUploadSTO: true, canUploadAuditSLoc: true, canUploadProductivity: true,
             canEditIncomingPkg: true, canEditDamagedPkg: true, canEditProgressNC: true, canEditSTO: true, canEditAuditSLoc: true,
             canExportExcel: true, canCustomizeLayout: true, canManageCapacity: true,
             canManageUsers: true, canManageBackup: true, canSaveSnapshot: true
@@ -203,7 +203,7 @@ if (typeof window === 'undefined' && !process.env.VERCEL && process.env.NEXT_RUN
             viewProgressNC: true, viewCapacitySettings: true, viewSTO: true, viewAuditSLoc: true,
             viewUserManagement: false, viewBackupArchive: false, canUploadSAP: false,
             canUploadPipe: false, canUploadCoil: false, canUploadLoo: false, canUploadDamagedPkg: false, canUploadIncomingPkg: false,
-            canUploadProgressNC: false, canUploadSTO: false, canUploadAuditSLoc: false,
+            canUploadProgressNC: false, canUploadSTO: false, canUploadAuditSLoc: false, canUploadProductivity: false,
             canEditIncomingPkg: true, canEditDamagedPkg: false, canEditProgressNC: true, canEditSTO: false, canEditAuditSLoc: false,
             canExportExcel: true, canCustomizeLayout: false, canManageCapacity: false,
             canManageUsers: false, canManageBackup: false, canSaveSnapshot: false
@@ -215,7 +215,7 @@ if (typeof window === 'undefined' && !process.env.VERCEL && process.env.NEXT_RUN
             viewProgressNC: true, viewCapacitySettings: true, viewSTO: true, viewAuditSLoc: true,
             viewUserManagement: false, viewBackupArchive: false, canUploadSAP: false,
             canUploadPipe: false, canUploadCoil: false, canUploadLoo: false, canUploadDamagedPkg: false, canUploadIncomingPkg: false,
-            canUploadProgressNC: false, canUploadSTO: false, canUploadAuditSLoc: false,
+            canUploadProgressNC: false, canUploadSTO: false, canUploadAuditSLoc: false, canUploadProductivity: false,
             canEditIncomingPkg: false, canEditDamagedPkg: false, canEditProgressNC: false, canEditSTO: false, canEditAuditSLoc: false,
             canExportExcel: true, canCustomizeLayout: false, canManageCapacity: false,
             canManageUsers: false, canManageBackup: false, canSaveSnapshot: false

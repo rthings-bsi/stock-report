@@ -37,7 +37,8 @@ import {
   CustomRole,
   DEFAULT_ADMIN_PERMISSIONS,
   DEFAULT_STAFF_PERMISSIONS,
-  resolveBackupPermissions
+  resolveBackupPermissions,
+  hasProductivityUploadPermission
 } from '@/types/auth';
 import { MetricCard } from '@/components/MetricCard';
 import { PipeCapacityView } from '@/components/PipeCapacityView';
@@ -61,6 +62,8 @@ import { UserManagementView } from '@/components/UserManagementView';
 import { CapacitySettingsView } from '@/components/CapacitySettingsView';
 import { BackupArchiveView } from '@/components/BackupArchiveView';
 import WeeklyAnalyticsView from '@/components/WeeklyAnalyticsView';
+import { clearWeeklyAnalyticsCache } from '@/lib/weeklyCache';
+import { clearProductivityCache } from '@/lib/productivityCache';
 import { UploadModal } from '@/components/UploadModal';
 import {
   initialPipeCapacityData,
@@ -153,6 +156,7 @@ export default function Home() {
   const [isCustomData, setIsCustomData] = useState<boolean>(false);
   const [isUploadOpen, setIsUploadOpen] = useState<boolean>(false);
   const [productivityRefreshKey, setProductivityRefreshKey] = useState<number>(0);
+  const [weeklyRefreshKey, setWeeklyRefreshKey] = useState<number>(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [isCustomizingLayout, setIsCustomizingLayout] = useState<boolean>(false);
@@ -350,6 +354,9 @@ export default function Home() {
 
     setCurrentUser(null);
     setIsCustomizingLayout(false);
+    clearWeeklyAnalyticsCache();
+    clearProductivityCache();
+    setWeeklyRefreshKey((prev) => prev + 1);
     try {
       const keysToClear = [
         'spindo_auth_session',
@@ -454,53 +461,41 @@ export default function Home() {
             sessionStorage.setItem(`spindo_sto_cache_${key}`, JSON.stringify(d.stoData));
           } catch {}
         } else {
-          // Coba fetch modul STO untuk snapshot ini
+          // Jangan fetch STO secara eager di sini; gunakan cache jika ada dan biarkan tab STO me-load on-demand
+          let restoredSto = false;
           try {
-            const stoRes = await fetch(`/api/warehouse?module=sto&key=${encodeURIComponent(key)}`, { cache: 'no-store' });
-            if (stoRes.ok) {
-              const stoJson = await stoRes.json();
-              const items = Array.isArray(stoJson?.data) ? stoJson.data : (Array.isArray(stoJson?.stoData) ? stoJson.stoData : []);
-              if (items.length > 0) {
-                setStoData(items);
-                try {
-                  sessionStorage.setItem(`spindo_sto_cache_${key}`, JSON.stringify(items));
-                } catch {}
-              } else {
-                setStoData([]);
-                try {
-                  sessionStorage.removeItem(`spindo_sto_cache_${key}`);
-                } catch {}
+            const cachedSto = sessionStorage.getItem(`spindo_sto_cache_${key}`);
+            if (cachedSto) {
+              const parsed = JSON.parse(cachedSto);
+              if (Array.isArray(parsed)) {
+                setStoData(parsed);
+                restoredSto = true;
               }
-            } else {
-              setStoData([]);
             }
-          } catch {
-            setStoData([]);
-          }
+          } catch {}
+          if (!restoredSto) setStoData([]);
         }
 
         if (Array.isArray(d.auditSLocData) && d.auditSLocData.length > 0) {
           setAuditSLocData(d.auditSLocData);
           try {
+            sessionStorage.setItem(`spindo_audit_sloc_cache_${key}`, JSON.stringify(d.auditSLocData));
             sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(d.auditSLocData));
           } catch {}
         } else {
-          // Coba fetch modul Audit SLoc untuk snapshot ini
+          // Jangan fetch Audit SLoc secara eager di sini; biarkan tab Audit SLoc me-load on-demand
+          let restoredAudit = false;
           try {
-            const aslocRes = await fetch(`/api/warehouse?module=audit_sloc&key=${encodeURIComponent(key)}`, { cache: 'no-store' });
-            if (aslocRes.ok) {
-              const aslocJson = await aslocRes.json();
-              const items = Array.isArray(aslocJson?.data)
-                ? aslocJson.data
-                : (Array.isArray(aslocJson?.auditSLocData) ? aslocJson.auditSLocData : []);
-              if (items.length > 0) {
-                setAuditSLocData(items);
-                try {
-                  sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(items));
-                } catch {}
+            const cachedASLoc = sessionStorage.getItem(`spindo_audit_sloc_cache_${key}`);
+            if (cachedASLoc) {
+              const parsed = JSON.parse(cachedASLoc);
+              if (Array.isArray(parsed)) {
+                setAuditSLocData(parsed);
+                restoredAudit = true;
               }
             }
           } catch {}
+          if (!restoredAudit) setAuditSLocData([]);
         }
         setCustomerBreakdown(d.customerBreakdown || {});
         setLastUpdated(d.lastUpdated || '');
@@ -741,18 +736,22 @@ export default function Home() {
     }
   }, [currentUser, activeTab, selectedSnapshotKey]);
 
-  // Load Audit SLoc data on-demand saat tab audit_sloc aktif agar initial page load cepat & aman dari limit payload Vercel
+  // Load Audit SLoc data on-demand saat tab audit_sloc aktif agar initial page load & ganti tanggal tetap cepat
   useEffect(() => {
     if (!currentUser) return;
-    if (activeTab === 'audit_sloc' && auditSLocData.length === 0) {
+    if (activeTab === 'audit_sloc') {
+      const activeKey = selectedSnapshotKey && selectedSnapshotKey !== 'latest'
+        ? selectedSnapshotKey
+        : (typeof window !== 'undefined' ? localStorage.getItem('spindo_selected_snapshot_key') : null) || 'latest';
+
       const fetchAuditSLocOnDemand = async () => {
         try {
-          // 1. Coba pulihkan dari sessionStorage dulu jika tersedia untuk render 0ms
+          // 1. Coba pulihkan dari sessionStorage scoped per snapshot key dulu untuk render 0ms
           try {
-            const cachedASLoc = sessionStorage.getItem('spindo_audit_sloc_cache');
+            const cachedASLoc = sessionStorage.getItem(`spindo_audit_sloc_cache_${activeKey}`);
             if (cachedASLoc) {
               const parsed = JSON.parse(cachedASLoc);
-              if (Array.isArray(parsed) && parsed.length > 0) {
+              if (Array.isArray(parsed)) {
                 setAuditSLocData(parsed);
                 setIsCustomData(true);
                 return;
@@ -760,11 +759,8 @@ export default function Home() {
             }
           } catch {}
 
-          const savedKey = selectedSnapshotKey && selectedSnapshotKey !== 'latest'
-            ? selectedSnapshotKey
-            : (typeof window !== 'undefined' ? localStorage.getItem('spindo_selected_snapshot_key') : null);
-          const aslocUrl = savedKey && savedKey !== 'latest'
-            ? `/api/warehouse?module=audit_sloc&key=${encodeURIComponent(savedKey)}`
+          const aslocUrl = activeKey && activeKey !== 'latest'
+            ? `/api/warehouse?module=audit_sloc&key=${encodeURIComponent(activeKey)}`
             : '/api/warehouse?module=audit_sloc';
           const res = await fetch(aslocUrl, { cache: 'no-store' });
           if (res.ok) {
@@ -772,13 +768,14 @@ export default function Home() {
             const aslocList = Array.isArray(json?.data)
               ? json.data
               : (Array.isArray(json?.auditSLocData) ? json.auditSLocData : []);
-            if (json?.success && aslocList.length > 0) {
-              setAuditSLocData(aslocList);
-              setIsCustomData(true);
-              try {
+            setAuditSLocData(aslocList);
+            setIsCustomData(true);
+            try {
+              sessionStorage.setItem(`spindo_audit_sloc_cache_${activeKey}`, JSON.stringify(aslocList));
+              if (aslocList.length > 0) {
                 sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(aslocList));
-              } catch {}
-            }
+              }
+            } catch {}
           }
         } catch (err) {
           console.warn('Failed to load Audit SLoc on-demand:', err);
@@ -786,7 +783,7 @@ export default function Home() {
       };
       fetchAuditSLocOnDemand();
     }
-  }, [currentUser, activeTab, selectedSnapshotKey, auditSLocData.length]);
+  }, [currentUser, activeTab, selectedSnapshotKey]);
 
   // Simpan manual / Simpan Otomatis state aktif ke Database & LocalStorage
   const handleSaveData = async () => {
@@ -1135,6 +1132,7 @@ export default function Home() {
           }
         }
         if (prodOk) {
+          clearProductivityCache();
           setProductivityRefreshKey((prev) => prev + 1);
         }
       }
@@ -1153,6 +1151,8 @@ export default function Home() {
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
       }
+      clearWeeklyAnalyticsCache();
+      setWeeklyRefreshKey((prev) => prev + 1);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error('Failed to sync uploaded data to server:', err);
@@ -1180,6 +1180,7 @@ export default function Home() {
     } catch {}
     if (nextAuditSLocData && nextAuditSLocData.length > 0) {
       try {
+        sessionStorage.setItem(`spindo_audit_sloc_cache_${snapshotKey}`, JSON.stringify(nextAuditSLocData));
         sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(nextAuditSLocData));
       } catch {}
     }
@@ -1191,7 +1192,10 @@ export default function Home() {
         fetch('/api/warehouse', { method: 'DELETE' }),
         fetch('/api/productivity', { method: 'DELETE' }),
       ]);
+      clearProductivityCache();
       setProductivityRefreshKey((prev) => prev + 1);
+      clearWeeklyAnalyticsCache();
+      setWeeklyRefreshKey((prev) => prev + 1);
     } catch (err) {
       console.error('Failed to reset warehouse and productivity data:', err);
     }
@@ -1211,6 +1215,13 @@ export default function Home() {
     } catch {}
     try {
       sessionStorage.removeItem('spindo_audit_sloc_cache');
+      if (typeof window !== 'undefined') {
+        Object.keys(sessionStorage).forEach((k) => {
+          if (k.startsWith('spindo_audit_sloc_cache')) {
+            sessionStorage.removeItem(k);
+          }
+        });
+      }
     } catch {}
 
     localStorage.removeItem('spindo_warehouse_saved_state');
@@ -1246,10 +1257,13 @@ export default function Home() {
         const snapDate = key.replace(/^snap_/, '');
         try {
           await fetch(`/api/productivity?date=${encodeURIComponent(snapDate)}`, { method: 'DELETE' });
+          clearProductivityCache();
           setProductivityRefreshKey((prev) => prev + 1);
         } catch (prodErr) {
           console.warn('Failed to delete productivity for snapshot date:', prodErr);
         }
+        clearWeeklyAnalyticsCache();
+        setWeeklyRefreshKey((prev) => prev + 1);
 
         const altKey = key.startsWith('snap_') ? key.replace('snap_', '') : `snap_${key}`;
         const listRes = await fetch('/api/warehouse?list=true', { cache: 'no-store' });
@@ -1363,6 +1377,7 @@ export default function Home() {
   const canEditProgressNC = currentUser?.role === 'admin' || Boolean(userPermissions.canEditProgressNC);
   const viewCapacitySettings = currentUser?.role === 'admin' || Boolean(userPermissions.viewCapacitySettings);
   const canManageCapacity = currentUser?.role === 'admin' || Boolean(userPermissions.canManageCapacity);
+  const canUploadProductivity = hasProductivityUploadPermission(currentUser?.role, userPermissions);
   const { viewBackupArchive, canManageBackup } = resolveBackupPermissions(currentUser?.role, userPermissions);
   const isEditable = canManageUsers || canUploadSAP;
 
@@ -2346,6 +2361,9 @@ export default function Home() {
                       }
                     } catch {}
                     try {
+                      if (selectedSnapshotKey) {
+                        sessionStorage.setItem(`spindo_audit_sloc_cache_${selectedSnapshotKey}`, JSON.stringify(newData));
+                      }
                       sessionStorage.setItem('spindo_audit_sloc_cache', JSON.stringify(newData));
                     } catch {}
                   } catch (err) {
@@ -2367,13 +2385,9 @@ export default function Home() {
             {activeTab === 'productivity' && (currentUser.role === 'admin' || userPermissions.viewProductivity !== false) && (
               <ProductivityView
                 onOpenUploadModal={() => setIsUploadOpen(true)}
+                canUploadProductivity={canUploadProductivity}
                 refreshTrigger={productivityRefreshKey}
                 activeDate={activeDateString}
-                onDateChange={(newDate) => {
-                  if (newDate && newDate !== 'ALL') {
-                    loadSnapshotByKey(`snap_${newDate}`);
-                  }
-                }}
                 onNavigateToWeekly={handleNavigateToWeekly}
               />
             )}
@@ -2381,6 +2395,7 @@ export default function Home() {
             {activeTab === 'weekly_analytics' && (currentUser.role === 'admin' || userPermissions.viewWeeklyAnalytics !== false) && (
               <WeeklyAnalyticsView
                 onOpenUploadModal={() => setIsUploadOpen(true)}
+                refreshTrigger={weeklyRefreshKey}
                 pipeCapacities={pipeCapacities}
                 fastSlowData={fastSlowData}
                 coilStripData={coilStripData}
@@ -2450,6 +2465,8 @@ export default function Home() {
                       const { stoData: _, ...safeState } = updatedState;
                       localStorage.setItem('spindo_warehouse_saved_state', JSON.stringify(safeState));
                     } catch {}
+                    clearWeeklyAnalyticsCache();
+                    setWeeklyRefreshKey((prev) => prev + 1);
                   } catch (err) {
                     console.error('Failed to sync damaged packaging data:', err);
                   }
@@ -2470,6 +2487,8 @@ export default function Home() {
                 onDataUpdate={(newData) => {
                   setIncomingPackagingData(newData);
                   setIsCustomData(true);
+                  clearWeeklyAnalyticsCache();
+                  setWeeklyRefreshKey((prev) => prev + 1);
                 }}
                 onNavigateToWeekly={handleNavigateToWeekly}
               />
@@ -2511,7 +2530,10 @@ export default function Home() {
               <BackupArchiveView
                 canManageBackup={canManageBackup}
                 onDataMutated={async () => {
+                  clearProductivityCache();
                   setProductivityRefreshKey((prev) => prev + 1);
+                  clearWeeklyAnalyticsCache();
+                  setWeeklyRefreshKey((prev) => prev + 1);
                   try {
                     const listRes = await fetch('/api/warehouse?list=true', { cache: 'no-store' });
                     const listJson = await listRes.json().catch(() => null);

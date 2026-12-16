@@ -89,15 +89,69 @@ export async function getNormalizedSnapshotsListFromSupabase(supabase: SupabaseC
   return data || [];
 }
 
-// Paginasi agar tidak terpotong batas default PostgREST 1.000 baris pada tabel besar (loo_items, nc_progress)
-async function fetchAllSnapshotRows(supabase: SupabaseClient, table: string, snapKey: string) {
+const NC_PROGRESS_WEEKLY_COLUMNS =
+  'id,item_id,entry_date,posting_date,movement_type,storage_location,work_center,material,material_description,quantity,qty_in_un_of_entry,kg_gi,kg_gr,material_document,material_doc_item';
+
+// Paginasi paralel agar tidak terpotong batas default PostgREST 1.000 baris sekaligus meminimalkan roundtrip beruntun
+async function fetchAllSnapshotRows(
+  supabase: SupabaseClient,
+  table: string,
+  snapKey: string,
+  columns = '*'
+) {
   const pageSize = 1000;
-  const all: any[] = [];
-  for (let offset = 0; offset < 50000; offset += pageSize) {
+  const maxRows = 50000;
+  const firstRes = await supabase
+    .from(table)
+    .select(columns, { count: 'exact' })
+    .eq('snapshot_key', snapKey)
+    .order('id', { ascending: true })
+    .range(0, pageSize - 1);
+
+  if (firstRes.error || !firstRes.data || firstRes.data.length === 0) {
+    return { data: [] as any[] };
+  }
+
+  const all: any[] = [...firstRes.data];
+  if (firstRes.data.length < pageSize) {
+    return { data: all };
+  }
+
+  const totalCount = typeof firstRes.count === 'number' ? Math.min(firstRes.count, maxRows) : null;
+  if (totalCount !== null && totalCount > pageSize) {
+    const offsets: number[] = [];
+    for (let offset = pageSize; offset < totalCount; offset += pageSize) {
+      offsets.push(offset);
+    }
+    const CONCURRENCY = 6;
+    for (let i = 0; i < offsets.length; i += CONCURRENCY) {
+      const batch = offsets.slice(i, i + CONCURRENCY);
+      const batchResults = await Promise.all(
+        batch.map((offset) =>
+          supabase
+            .from(table)
+            .select(columns)
+            .eq('snapshot_key', snapKey)
+            .order('id', { ascending: true })
+            .range(offset, offset + pageSize - 1)
+        )
+      );
+      for (const res of batchResults) {
+        if (!res.error && res.data && res.data.length > 0) {
+          all.push(...res.data);
+        }
+      }
+    }
+    return { data: all };
+  }
+
+  // Fallback jika count header tidak tersedia
+  for (let offset = pageSize; offset < maxRows; offset += pageSize) {
     const { data, error } = await supabase
       .from(table)
-      .select('*')
+      .select(columns)
       .eq('snapshot_key', snapKey)
+      .order('id', { ascending: true })
       .range(offset, offset + pageSize - 1);
     if (error || !data || data.length === 0) break;
     all.push(...data);
@@ -145,12 +199,14 @@ function mapNcProgressRow(r: any) {
 
 export async function getNormalizedNcProgressBySnapshotKeys(
   supabase: SupabaseClient,
-  snapshotKeys: string[]
+  snapshotKeys: string[],
+  options?: { slim?: boolean }
 ) {
   const keys = Array.from(new Set(snapshotKeys.filter(Boolean)));
   if (keys.length === 0) return [];
+  const columns = options?.slim ? NC_PROGRESS_WEEKLY_COLUMNS : '*';
   const results = await Promise.all(
-    keys.map((k) => fetchAllSnapshotRows(supabase, 'nc_progress', k))
+    keys.map((k) => fetchAllSnapshotRows(supabase, 'nc_progress', k, columns))
   );
   return results.flatMap((res) => (res.data || []).map(mapNcProgressRow));
 }
@@ -406,7 +462,11 @@ function mapCoreModuleRows(rows: {
 export async function getNormalizedSnapshotFromSupabase(
   supabase: SupabaseClient,
   key: string,
-  options?: { includeSto?: boolean }
+  options?: {
+    includeSto?: boolean;
+    includeCustomerBreakdown?: boolean;
+    includeNcProgress?: boolean;
+  }
 ) {
   let headerQuery = supabase
     .from('snapshots')
@@ -439,6 +499,8 @@ export async function getNormalizedSnapshotFromSupabase(
 
   const snapshotKey = header.snapshot_key;
   const includeSto = Boolean(options?.includeSto);
+  const includeCustomerBreakdown = options?.includeCustomerBreakdown !== false;
+  const includeNcProgress = options?.includeNcProgress !== false;
 
   // Fetch all child tables concurrently
   const [
@@ -466,11 +528,15 @@ export async function getNormalizedSnapshotFromSupabase(
     supabase.from('unfifo_coil').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('unfifo_pipe').select('*').eq('snapshot_key', snapshotKey),
     supabase.from('damaged_packaging').select('*').eq('snapshot_key', snapshotKey),
-    fetchAllSnapshotRows(supabase, 'nc_progress', snapshotKey),
+    includeNcProgress
+      ? fetchAllSnapshotRows(supabase, 'nc_progress', snapshotKey)
+      : Promise.resolve({ data: [] as any[] }),
     includeSto
       ? supabase.from('stock_opname').select('*').eq('snapshot_key', snapshotKey).limit(1)
       : Promise.resolve({ data: [] as any }),
-    supabase.from('customer_breakdown').select('*').eq('snapshot_key', snapshotKey),
+    includeCustomerBreakdown
+      ? supabase.from('customer_breakdown').select('*').eq('snapshot_key', snapshotKey)
+      : Promise.resolve({ data: [] as any }),
   ]);
 
   // Helper untuk fallback mundur jika suatu modul belum ada data di snapshot ini
@@ -525,9 +591,9 @@ export async function getNormalizedSnapshotFromSupabase(
     fetchTableWithFallback('unfifo_coil', unfifoCoilRes.data),
     fetchTableWithFallback('unfifo_pipe', unfifoPipeRes.data),
     fetchTableWithFallback('damaged_packaging', damagedRes.data),
-    fetchTableWithFallback('nc_progress', ncProgRes.data),
+    includeNcProgress ? fetchTableWithFallback('nc_progress', ncProgRes.data) : Promise.resolve([]),
     includeSto ? Promise.resolve(stoRes.data || []) : Promise.resolve([]),
-    fetchTableWithFallback('customer_breakdown', custRes.data),
+    includeCustomerBreakdown ? fetchTableWithFallback('customer_breakdown', custRes.data) : Promise.resolve([]),
   ]);
 
   const core = mapCoreModuleRows({
@@ -587,13 +653,15 @@ export async function getNormalizedSnapshotFromSupabase(
 
   // 13. Customer Breakdown fallback
   let customerBreakdown = core.customerBreakdown;
-  if (Object.keys(customerBreakdown).length === 0) {
+  if (includeCustomerBreakdown && Object.keys(customerBreakdown).length === 0) {
     try {
       const { data: legRows } = await supabase
         .from('warehouse_snapshots')
         .select('customer_breakdown')
+        .like('snapshot_key', 'snap_%')
         .not('customer_breakdown', 'is', null)
-        .order('snapshot_key', { ascending: false });
+        .order('snapshot_key', { ascending: false })
+        .limit(5);
       if (legRows) {
         for (const lr of legRows) {
           const cb = parseJsonObjectSafe(lr.customer_breakdown);

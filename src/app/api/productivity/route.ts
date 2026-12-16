@@ -11,6 +11,7 @@ import {
   requireAuth,
 } from '@/lib/auth-server';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { hasProductivityUploadPermission } from '@/types/auth';
 
 const execFileAsync = promisify(execFile);
 
@@ -304,8 +305,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: allOk, diagnostic: diag });
   }
 
-  // Otorisasi melihat modul produktivitas
-  if (auth.user.role !== 'admin' && !hasPermission(auth, 'viewProductivity')) {
+  // Otorisasi melihat modul produktivitas (role lama dengan viewProductivity undefined tetap diizinkan sesuai UI)
+  if (
+    auth.user.role !== 'admin' &&
+    (!auth.permissions || auth.permissions.viewProductivity === false)
+  ) {
     return NextResponse.json(
       { success: false, error: 'Akses ditolak: Anda tidak memiliki izin untuk melihat modul Produktivitas.' },
       { status: 403 }
@@ -313,31 +317,65 @@ export async function GET(request: Request) {
   }
 
   try {
+    const { searchParams } = new URL(request.url);
+    const onlyHourly = searchParams.get('only_hourly') === 'true';
+    const includeHourly = searchParams.get('include_hourly') !== 'false';
+
+    const buildProductivityResponse = (
+      dataset: any,
+      headcount: HeadcountConfig,
+      source: string
+    ) => {
+      if (onlyHourly) {
+        return NextResponse.json(
+          {
+            success: true,
+            hourlyRecords: dataset?.hourlyRecords || [],
+            source,
+          },
+          { headers: NO_CACHE_HEADERS }
+        );
+      }
+
+      const responseDataset =
+        includeHourly || !dataset
+          ? dataset
+          : { ...dataset, hourlyRecords: [] };
+
+      return NextResponse.json(
+        {
+          success: true,
+          dataset: responseDataset,
+          headcount,
+          hourlyOmitted: !includeHourly && Boolean(dataset),
+          hasHourlyRecords: Array.isArray(dataset?.hourlyRecords) && dataset.hourlyRecords.length > 0,
+          source,
+        },
+        { headers: NO_CACHE_HEADERS }
+      );
+    };
+
     // 1. Supabase Cloud (Primary jika aktif)
     if (isSupabaseConfigured && supabase) {
       try {
+        const selectCols = onlyHourly ? 'dataset' : 'dataset, headcount, last_updated';
         const { data: supaRow } = await supabase
           .from('productivity_data')
-          .select('dataset, headcount, last_updated')
+          .select(selectCols)
           .eq('data_key', 'current')
           .maybeSingle();
 
-        if (supaRow && supaRow.dataset) {
-          const rawDataset = typeof supaRow.dataset === 'string' ? JSON.parse(supaRow.dataset) : supaRow.dataset;
+        const rowAny = supaRow as any;
+        if (rowAny && rowAny.dataset) {
+          const rawDataset = typeof rowAny.dataset === 'string' ? JSON.parse(rowAny.dataset) : rowAny.dataset;
           const dataset = sanitizeProductivityDataset(rawDataset);
-          const headcount = supaRow.headcount
-            ? (typeof supaRow.headcount === 'string' ? JSON.parse(supaRow.headcount) : supaRow.headcount)
-            : loadHeadcountConfig();
+          const headcount = onlyHourly
+            ? DEFAULT_HEADCOUNT_CONFIG
+            : (rowAny.headcount
+              ? (typeof rowAny.headcount === 'string' ? JSON.parse(rowAny.headcount) : rowAny.headcount)
+              : loadHeadcountConfig());
 
-          return NextResponse.json(
-            {
-              success: true,
-              dataset,
-              headcount,
-              source: 'supabase',
-            },
-            { headers: NO_CACHE_HEADERS }
-          );
+          return buildProductivityResponse(dataset, headcount, 'supabase');
         }
       } catch (supaErr) {
         console.warn('Supabase productivity read warning:', supaErr);
@@ -352,13 +390,10 @@ export async function GET(request: Request) {
         if (row && row.dataset) {
           const rawDataset = JSON.parse(row.dataset);
           const dataset = sanitizeProductivityDataset(rawDataset);
-          const headcount = row.headcount ? JSON.parse(row.headcount) : loadHeadcountConfig();
-          return NextResponse.json({
-            success: true,
-            dataset,
-            headcount,
-            source: 'sqlite',
-          });
+          const headcount = onlyHourly
+            ? DEFAULT_HEADCOUNT_CONFIG
+            : (row.headcount ? JSON.parse(row.headcount) : loadHeadcountConfig());
+          return buildProductivityResponse(dataset, headcount, 'sqlite');
         }
       } catch (sqlErr) {
         console.warn('SQLite productivity read warning:', sqlErr);
@@ -385,12 +420,7 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      dataset,
-      headcount,
-      source: 'json_file',
-    });
+    return buildProductivityResponse(dataset, headcount, 'json_file');
   } catch (err: any) {
     console.error('Error loading MB51 productivity data:', err);
     return NextResponse.json(
@@ -446,9 +476,7 @@ export async function POST(request: Request) {
 
       if (body.action === 'save_dataset' || body.dataset) {
         if (
-          auth.user.role !== 'admin' &&
-          !hasPermission(auth, 'canUploadProductivity') &&
-          !hasPermission(auth, 'canUploadSAP') &&
+          !hasProductivityUploadPermission(auth.user.role, auth.permissions) &&
           !hasPermission(auth, 'canUploadPipe')
         ) {
           return NextResponse.json(
@@ -572,9 +600,7 @@ export async function POST(request: Request) {
     // 2. Multipart Form Data -> Upload File MB51 (.xlsx / .xls / .csv)
     if (contentType.includes('multipart/form-data')) {
       if (
-        auth.user.role !== 'admin' &&
-        !hasPermission(auth, 'canUploadProductivity') &&
-        !hasPermission(auth, 'canUploadSAP') &&
+        !hasProductivityUploadPermission(auth.user.role, auth.permissions) &&
         !hasPermission(auth, 'canUploadPipe')
       ) {
         return NextResponse.json(

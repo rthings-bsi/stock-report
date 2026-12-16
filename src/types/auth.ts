@@ -245,3 +245,17 @@ export function resolveBackupPermissions(
       : Boolean(perms.canManageUsers);
   return { viewBackupArchive, canManageBackup };
 }
+
+/** Evaluasi izin upload data Produktivitas MB51 (termasuk role lama yang sudah diberi izin upload SAP MB51 / Progres NC). */
+export function hasProductivityUploadPermission(
+  roleKey: string | undefined,
+  perms?: Partial<RolePermissions> | null
+): boolean {
+  if (roleKey === 'admin') return true;
+  if (!perms) return false;
+  return Boolean(
+    perms.canUploadProductivity ||
+      perms.canUploadProgressNC ||
+      perms.canUploadSAP
+  );
+}

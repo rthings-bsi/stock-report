@@ -41,6 +41,18 @@ import {
 import { readExcelFileRawMatrix } from '@/lib/parser';
 import { parseMB51File, splitMB51DatasetChunks } from '@/lib/parseMB51';
 import { sanitizeFormulaValue } from '@/lib/sanitizeFormula';
+import { clearWeeklyAnalyticsCache } from '@/lib/weeklyCache';
+import {
+  clearProductivityCache,
+  getFreshProductivityCache,
+  getLastSelectedProductivityDate,
+  getProductivityCacheVersion,
+  patchProductivityCacheHeadcount,
+  patchProductivityCacheHourly,
+  setLastSelectedProductivityDate,
+  setProductivityCacheEntry,
+  setProductivityCacheVersion,
+} from '@/lib/productivityCache';
 import type {
   ShiftName,
   DateMode,
@@ -58,6 +70,7 @@ type SubTab = 'matrix' | 'daily_trend' | 'detail_table' | 'hourly_pivot';
 
 export interface ProductivityViewProps {
   onOpenUploadModal?: () => void;
+  canUploadProductivity?: boolean;
   refreshTrigger?: number | string;
   activeDate?: string;
   onDateChange?: (date: string) => void;
@@ -196,14 +209,24 @@ function FullscreenToggleBtn({
 
 export default function ProductivityView({
   onOpenUploadModal,
+  canUploadProductivity = true,
   refreshTrigger,
   activeDate,
   onDateChange,
   onNavigateToWeekly,
 }: ProductivityViewProps = {}) {
-  const [dataset, setDataset] = useState<MB51Dataset | null>(null);
-  const [headcount, setHeadcount] = useState<HeadcountConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedVersion = getProductivityCacheVersion();
+  const isVersionStale =
+    refreshTrigger !== undefined &&
+    cachedVersion !== undefined &&
+    cachedVersion !== refreshTrigger;
+  const initialCached = !isVersionStale ? getFreshProductivityCache() : null;
+
+  const [dataset, setDataset] = useState<MB51Dataset | null>(() => initialCached?.dataset || null);
+  const [headcount, setHeadcount] = useState<HeadcountConfig | null>(() => initialCached?.headcount || null);
+  const [loading, setLoading] = useState<boolean>(() => !initialCached);
+  const [hourlyLoaded, setHourlyLoaded] = useState<boolean>(() => Boolean(initialCached?.hourlyLoaded));
+  const [loadingHourly, setLoadingHourly] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('matrix');
@@ -233,6 +256,8 @@ export default function ProductivityView({
   const dateMode: DateMode = 'tanggal_kerja';
   const [calcMode, setCalcMode] = useState<CalcMode>('handheld_clean');
   const [selectedDate, setSelectedDate] = useState<string>(() => {
+    const remembered = getLastSelectedProductivityDate();
+    if (remembered) return remembered;
     if (activeDate && activeDate !== 'latest') return activeDate;
     return '2026-10-26';
   });
@@ -303,25 +328,72 @@ export default function ProductivityView({
 
   useEffect(() => {
     let mounted = true;
+    const prevVersion = getProductivityCacheVersion();
+    let forceReload = false;
+    if (refreshTrigger !== undefined && prevVersion !== refreshTrigger) {
+      setProductivityCacheVersion(refreshTrigger);
+      if (prevVersion !== undefined) {
+        clearProductivityCache();
+        forceReload = true;
+      }
+    }
+
+    if (!forceReload) {
+      const cached = getFreshProductivityCache();
+      if (cached) {
+        setDataset(cached.dataset);
+        setHeadcount(cached.headcount);
+        setHourlyLoaded(cached.hourlyLoaded);
+        setLoading(false);
+        const dates = deriveAvailableDates(cached.dataset);
+        if (dates.length) {
+          const remembered = getLastSelectedProductivityDate();
+          if (remembered && (remembered === 'ALL' || dates.includes(remembered))) {
+            setSelectedDate(remembered);
+          } else if (activeDate && activeDate !== 'latest' && dates.includes(activeDate)) {
+            setSelectedDate(activeDate);
+          } else {
+            setSelectedDate(dates[dates.length - 1]);
+          }
+        }
+        return () => {
+          mounted = false;
+        };
+      }
+    }
+
     async function fetchInitial() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/productivity', { cache: 'no-store' });
+        // Muat tanpa hourlyRecords dulu agar payload awal 65-75% lebih ringan;
+        // hourlyRecords dimuat on-demand saat tab "Scan Per Jam" dibuka.
+        const res = await fetch('/api/productivity?include_hourly=false', { cache: 'no-store' });
         const json = await res.json();
         if (!res.ok || !json.success) {
           throw new Error(json.error || 'Gagal memuat data produktivitas');
         }
         if (mounted) {
+          const isHourlyIncluded = !json.hourlyOmitted || !json.hasHourlyRecords;
           setDataset(json.dataset);
           setHeadcount(json.headcount);
+          setHourlyLoaded(isHourlyIncluded);
+          if (json.dataset && json.headcount) {
+            setProductivityCacheEntry({
+              dataset: json.dataset,
+              headcount: json.headcount,
+              hourlyLoaded: isHourlyIncluded,
+              fetchedAt: Date.now(),
+            });
+          }
           const dates = deriveAvailableDates(json.dataset);
           if (dates.length) {
-            if (refreshTrigger === 0 && activeDate && activeDate !== 'latest' && dates.includes(activeDate)) {
-              setSelectedDate(activeDate);
-            } else {
-              setSelectedDate(dates[dates.length - 1]);
-            }
+            const nextDate =
+              refreshTrigger === 0 && activeDate && activeDate !== 'latest' && dates.includes(activeDate)
+                ? activeDate
+                : dates[dates.length - 1];
+            setSelectedDate(nextDate);
+            setLastSelectedProductivityDate(nextDate);
           }
         }
       } catch (err: any) {
@@ -337,9 +409,36 @@ export default function ProductivityView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTrigger]);
 
+  // Lazy-load hourlyRecords hanya saat user membuka sub-tab "Scan Per Jam"
+  useEffect(() => {
+    if (activeSubTab !== 'hourly_pivot' || !dataset || hourlyLoaded) return;
+    let cancelled = false;
+    async function fetchHourly() {
+      setLoadingHourly(true);
+      try {
+        const res = await fetch('/api/productivity?only_hourly=true', { cache: 'no-store' });
+        const json = await res.json().catch(() => null);
+        if (!cancelled && res.ok && json?.success && Array.isArray(json.hourlyRecords)) {
+          setDataset((prev) => (prev ? { ...prev, hourlyRecords: json.hourlyRecords } : prev));
+          setHourlyLoaded(true);
+          patchProductivityCacheHourly(json.hourlyRecords);
+        }
+      } catch (err) {
+        console.warn('Failed to lazy-load hourly productivity records:', err);
+      } finally {
+        if (!cancelled) setLoadingHourly(false);
+      }
+    }
+    fetchHourly();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSubTab, dataset, hourlyLoaded]);
+
   const handleDateSelect = (newDate: string) => {
     manualPickTsRef.current = Date.now();
     setSelectedDate(newDate);
+    setLastSelectedProductivityDate(newDate);
     if (onDateChange && newDate !== 'ALL') {
       onDateChange(newDate);
     }
@@ -854,6 +953,8 @@ export default function ProductivityView({
         throw new Error(json.error || 'Gagal menyimpan konfigurasi headcount');
       }
       setHeadcount(json.headcount);
+      patchProductivityCacheHeadcount(json.headcount);
+      clearWeeklyAnalyticsCache();
       setShowHeadcountModal(false);
       showToast('Konfigurasi Master Headcount berhasil disimpan');
     } catch (err: any) {
@@ -876,6 +977,8 @@ export default function ProductivityView({
         throw new Error(json?.error || 'Gagal mereset headcount');
       }
       setHeadcount(json.headcount);
+      patchProductivityCacheHeadcount(json.headcount);
+      clearWeeklyAnalyticsCache();
       setDraftHeadcount(JSON.parse(JSON.stringify(json.headcount)));
       showToast('Headcount dikembalikan ke standar default');
     } catch (err: any) {
@@ -917,7 +1020,21 @@ export default function ProductivityView({
       const finalDataset = lastJson?.dataset;
       if (finalDataset) {
         setDataset(finalDataset);
+        setHourlyLoaded(true);
+        if (headcount) {
+          setProductivityCacheEntry({
+            dataset: finalDataset,
+            headcount,
+            hourlyLoaded: true,
+            fetchedAt: Date.now(),
+          });
+        } else {
+          clearProductivityCache();
+        }
+      } else {
+        clearProductivityCache();
       }
+      clearWeeklyAnalyticsCache();
       const uploadedDates: string[] =
         parsedDataset.tanggalKerjaDates?.length
           ? parsedDataset.tanggalKerjaDates
@@ -952,7 +1069,7 @@ export default function ProductivityView({
       const res = await fetch('/api/productivity', { method: 'DELETE' });
       const json = await res.json();
       if (json.success) {
-        setDataset({
+        const emptyDs: MB51Dataset = {
           sourceFile: '',
           lastUpdated: new Date().toISOString(),
           totalRowsRead: 0,
@@ -960,7 +1077,11 @@ export default function ProductivityView({
           tanggalKerjaDates: [],
           records: [],
           hourlyRecords: [],
-        });
+        };
+        setDataset(emptyDs);
+        setHourlyLoaded(true);
+        clearProductivityCache();
+        clearWeeklyAnalyticsCache();
         showToast('Data transaksi produktivitas berhasil direset.');
       } else {
         alert(json.error || 'Gagal mereset data produktivitas');
@@ -1218,22 +1339,24 @@ export default function ProductivityView({
           <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-900 mb-1">Data Produktivitas MB51 Belum Tersedia</h3>
           <p className="text-xs text-slate-600 mb-4">{error || 'Belum ada data transaksi produktivitas atau data telah direset. Silakan unggah file export SAP MB51 (.xlsx / .csv).'}</p>
-          <button
-            onClick={() => {
-              if (onOpenUploadModal) {
-                onOpenUploadModal();
-              } else {
-                setShowUploadModal(true);
-              }
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            Upload File SAP MB51
-          </button>
+          {canUploadProductivity && (
+            <button
+              onClick={() => {
+                if (onOpenUploadModal) {
+                  onOpenUploadModal();
+                } else {
+                  setShowUploadModal(true);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Upload File SAP MB51
+            </button>
+          )}
         </div>
 
-        {showUploadModal && renderUploadModal()}
+        {canUploadProductivity && showUploadModal && renderUploadModal()}
       </div>
     );
   }
@@ -2467,6 +2590,12 @@ export default function ProductivityView({
           </div>
 
           <div className={cn('overflow-auto', fullscreenTable === 'hourly_pivot' ? 'flex-1' : '')}>
+            {loadingHourly ? (
+              <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-slate-500">
+                <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                <span className="text-xs font-medium">Memuat data frekuensi scan per jam...</span>
+              </div>
+            ) : (
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px]">
@@ -2535,6 +2664,7 @@ export default function ProductivityView({
                 )}
               </tbody>
             </table>
+            )}
           </div>
         </TableCardContainer>
       )}
@@ -2852,7 +2982,7 @@ export default function ProductivityView({
       )}
 
       {/* MODAL 2: UPLOAD FILE SAP MB51 */}
-      {showUploadModal && renderUploadModal()}
+      {canUploadProductivity && showUploadModal && renderUploadModal()}
 
       {/* MODAL 3: FILTER & PARAMETER PRODUKTIVITAS (Pop-up Ringkas & Terstruktur) */}
       {showFilterModal && (

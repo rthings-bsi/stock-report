@@ -5,6 +5,7 @@ import db from '@/lib/db';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { CustomRole, PRESET_ROLES } from '@/types/auth';
 import {
+  invalidateRolePermissionsCache,
   isAuthContext,
   rejectCrossOrigin,
   requireAuth,
@@ -139,6 +140,7 @@ export async function POST(request: Request) {
           name: cleanName, description: cleanDesc, color: cleanColor, permissions: permsJson, updated_at: new Date().toISOString()
         }).eq('id', targetId);
         if (error) throw error;
+        invalidateRolePermissionsCache(cleanKey);
         return NextResponse.json({ success: true, message: `Role "${cleanName}" berhasil diperbarui.`, role: { key: cleanKey, name: cleanName, permissions: permsJson } });
       }
       
@@ -149,6 +151,7 @@ export async function POST(request: Request) {
         key: cleanKey, name: cleanName, description: cleanDesc, color: cleanColor, is_system: 0, permissions: permsJson
       }]);
       if (error) throw error;
+      invalidateRolePermissionsCache(cleanKey);
       return NextResponse.json({ success: true, message: `Role "${cleanName}" berhasil dibuat.`, role: { key: cleanKey, name: cleanName, permissions: permsJson } });
     }
 
@@ -164,6 +167,7 @@ export async function POST(request: Request) {
           }
           const targetId = targetRole?.id || id;
           db.prepare(`UPDATE roles SET name=?, description=?, color=?, permissions=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(cleanName, cleanDesc, cleanColor, JSON.stringify(permsJson), targetId);
+          invalidateRolePermissionsCache(cleanKey);
           return NextResponse.json({ success: true, message: `Role "${cleanName}" berhasil diperbarui.`, role: { key: cleanKey, name: cleanName, permissions: permsJson } });
         }
         
@@ -171,6 +175,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ success: false, error: `Kode role "${cleanKey}" sudah digunakan.` }, { status: 400 });
         }
         db.prepare(`INSERT INTO roles (key, name, description, color, is_system, permissions) VALUES (?, ?, ?, ?, 0, ?)`).run(cleanKey, cleanName, cleanDesc, cleanColor, JSON.stringify(permsJson));
+        invalidateRolePermissionsCache(cleanKey);
         return NextResponse.json({ success: true, message: `Role "${cleanName}" berhasil dibuat.`, role: { key: cleanKey, name: cleanName, permissions: permsJson } });
       } catch (err) {
         console.warn('SQLite roles write error, using JSON file fallback:', err);
@@ -196,6 +201,7 @@ export async function POST(request: Request) {
         updated_at: new Date().toISOString()
       };
       writeRolesToJson(roles);
+      invalidateRolePermissionsCache(cleanKey);
       return NextResponse.json({
         success: true,
         message: `Role "${cleanName}" berhasil diperbarui.`,
@@ -220,6 +226,7 @@ export async function POST(request: Request) {
     };
     roles.push(newRole);
     writeRolesToJson(roles);
+    invalidateRolePermissionsCache(cleanKey);
 
     return NextResponse.json({
       success: true,
@@ -254,6 +261,7 @@ export async function DELETE(request: Request) {
       if (assigned.count && assigned.count > 0) return NextResponse.json({ success: false, error: `Role masih digunakan pengguna.` }, { status: 400 });
       
       await supabase.from('roles').delete().eq('id', roleToDelete.id);
+      invalidateRolePermissionsCache(roleToDelete.key);
       return NextResponse.json({ success: true, message: `Role "${roleToDelete.name}" berhasil dihapus.` });
     }
 
@@ -266,6 +274,7 @@ export async function DELETE(request: Request) {
         if (assignedUsers && assignedUsers.count > 0) return NextResponse.json({ success: false, error: `Role masih digunakan pengguna.` }, { status: 400 });
         
         db.prepare('DELETE FROM roles WHERE id = ?').run(roleToDelete.id);
+        invalidateRolePermissionsCache(roleToDelete.key);
         return NextResponse.json({ success: true, message: `Role "${roleToDelete.name}" berhasil dihapus.` });
       } catch (err) {
         console.warn('SQLite roles delete error, using JSON file fallback:', err);
@@ -294,6 +303,7 @@ export async function DELETE(request: Request) {
 
     const filtered = roles.filter(r => r.key.toLowerCase() !== roleToDelete.key.toLowerCase());
     writeRolesToJson(filtered);
+    invalidateRolePermissionsCache(roleToDelete.key);
     return NextResponse.json({ success: true, message: `Role "${roleToDelete.name}" berhasil dihapus.` });
   } catch (error) {
     console.error('Failed to delete role:', error);

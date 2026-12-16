@@ -42,7 +42,8 @@ import {
   PRESET_ROLES,
   DEFAULT_STAFF_PERMISSIONS,
   DEFAULT_ADMIN_PERMISSIONS,
-  resolveBackupPermissions
+  resolveBackupPermissions,
+  hasProductivityUploadPermission
 } from '@/types/auth';
 import {
   MenuBanner,
@@ -321,6 +322,10 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
         canUploadProgressNC: p.canUploadProgressNC !== undefined ? p.canUploadProgressNC : legacyUpload,
         canUploadSTO: p.canUploadSTO !== undefined ? p.canUploadSTO : legacyUpload,
         canUploadAuditSLoc: p.canUploadAuditSLoc !== undefined ? p.canUploadAuditSLoc : legacyUpload,
+        canUploadProductivity:
+          p.canUploadProductivity !== undefined
+            ? p.canUploadProductivity
+            : Boolean(p.canUploadProgressNC || legacyUpload),
         ...resolveBackupPermissions(role.key, p)
       }
     });
@@ -886,7 +891,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                 { key: 'canUploadIncomingPkg', label: 'Incoming RTP' },
                 { key: 'canUploadProgressNC', label: 'Progres NC' },
                 { key: 'canUploadSTO', label: 'Upload STO' },
-                { key: 'canUploadAuditSLoc', label: 'Audit SLoc' }
+                { key: 'canUploadAuditSLoc', label: 'Audit SLoc' },
+                { key: 'canUploadProductivity', label: 'Produktivitas MB51' }
               ] as const;
 
               const actionPermsList = [
@@ -910,11 +916,18 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                 if (key === 'canManageBackup') {
                   return resolveBackupPermissions(role.key, perms).canManageBackup;
                 }
+                if (key === 'canUploadProductivity') {
+                  return hasProductivityUploadPermission(role.key, perms);
+                }
                 return Boolean(perms[key]);
               };
 
               const activeViewCount = viewPermsList.filter((p) => isRolePermActive(p.key as keyof RolePermissions)).length;
-              const activeUploadCount = uploadPermsList.filter((p) => perms[p.key as keyof RolePermissions] ?? perms.canUploadSAP).length;
+              const activeUploadCount = uploadPermsList.filter((p) =>
+                p.key === 'canUploadProductivity'
+                  ? hasProductivityUploadPermission(role.key, perms)
+                  : (perms[p.key as keyof RolePermissions] ?? perms.canUploadSAP)
+              ).length;
               const activeActionCount = actionPermsList.filter((p) => isRolePermActive(p.key as keyof RolePermissions)).length;
               return (
                 <div
@@ -980,7 +993,10 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {uploadPermsList.map((p) => {
-                          const isGranted = perms[p.key as keyof RolePermissions] ?? perms.canUploadSAP;
+                          const isGranted =
+                            p.key === 'canUploadProductivity'
+                              ? hasProductivityUploadPermission(role.key, perms)
+                              : (perms[p.key as keyof RolePermissions] ?? perms.canUploadSAP);
                           return (
                             <span
                               key={p.key}
@@ -1434,7 +1450,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                     { key: 'canUploadIncomingPkg', label: 'Upload Raw Incoming RTP', desc: 'File audit harian mutasi incoming packaging' },
                     { key: 'canUploadProgressNC', label: 'Upload Raw Progres NC & Repair', desc: 'File export transaksi SAP MB51 / ZMM Progres NC' },
                     { key: 'canUploadSTO', label: 'Upload Raw Stock Opname (STO)', desc: 'File hasil sensus fisik & rekonsiliasi STO SAP' },
-                    { key: 'canUploadAuditSLoc', label: 'Upload Raw Audit SLoc SAP', desc: 'File rekonsiliasi 14 kolom audit storage location SAP' }
+                    { key: 'canUploadAuditSLoc', label: 'Upload Raw Audit SLoc SAP', desc: 'File rekonsiliasi 14 kolom audit storage location SAP' },
+                    { key: 'canUploadProductivity', label: 'Upload Raw Produktivitas MB51', desc: 'File export SAP MB51 untuk analisa produktivitas manpower & tonase' }
                   ].map((item) => {
                     const isChecked = Boolean(roleFormData.permissions[item.key as keyof RolePermissions]);
                     return (

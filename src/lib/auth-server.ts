@@ -208,21 +208,52 @@ export function rejectCrossOrigin(request: Request): NextResponse | null {
   );
 }
 
+const USER_CACHE_TTL_MS = 15 * 1000;
+const ROLE_CACHE_TTL_MS = 30 * 1000;
+
+const userRecordCache = new Map<string, { value: UserSession | null; expiresAt: number }>();
+const rolePermissionsCache = new Map<string, { value: RolePermissions | null; expiresAt: number }>();
+
+export function invalidateUserRecordCache(username?: string): void {
+  if (!username) {
+    userRecordCache.clear();
+    return;
+  }
+  userRecordCache.delete(username.trim().toLowerCase());
+}
+
+export function invalidateRolePermissionsCache(roleKey?: string): void {
+  if (!roleKey) {
+    rolePermissionsCache.clear();
+    return;
+  }
+  rolePermissionsCache.delete(roleKey.trim().toLowerCase());
+}
+
 export async function getRolePermissions(roleKey: string): Promise<RolePermissions | null> {
+  const cacheKey = roleKey.trim().toLowerCase();
+  const cached = rolePermissionsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  let resolved: RolePermissions | null = null;
+
   if (db && typeof db.prepare === 'function') {
     try {
       const row = db
         .prepare('SELECT permissions FROM roles WHERE LOWER(key) = LOWER(?)')
         .get(roleKey) as { permissions?: string } | undefined;
       if (row?.permissions) {
-        return typeof row.permissions === 'string'
-          ? (JSON.parse(row.permissions) as RolePermissions)
-          : (row.permissions as unknown as RolePermissions);
+        resolved =
+          typeof row.permissions === 'string'
+            ? (JSON.parse(row.permissions) as RolePermissions)
+            : (row.permissions as unknown as RolePermissions);
       }
     } catch {}
   }
 
-  if (isSupabaseConfigured && supabase) {
+  if (!resolved && isSupabaseConfigured && supabase) {
     try {
       const { data } = await supabase
         .from('roles')
@@ -230,17 +261,26 @@ export async function getRolePermissions(roleKey: string): Promise<RolePermissio
         .ilike('key', roleKey)
         .maybeSingle();
       if (data?.permissions) {
-        return typeof data.permissions === 'string'
-          ? (JSON.parse(data.permissions) as RolePermissions)
-          : (data.permissions as RolePermissions);
+        resolved =
+          typeof data.permissions === 'string'
+            ? (JSON.parse(data.permissions) as RolePermissions)
+            : (data.permissions as RolePermissions);
       }
     } catch {}
   }
 
-  const preset = PRESET_ROLES.find(
-    (r) => r.key.toLowerCase() === roleKey.toLowerCase()
-  );
-  return preset?.permissions || null;
+  if (!resolved) {
+    const preset = PRESET_ROLES.find(
+      (r) => r.key.toLowerCase() === cacheKey
+    );
+    resolved = preset?.permissions || null;
+  }
+
+  rolePermissionsCache.set(cacheKey, {
+    value: resolved,
+    expiresAt: Date.now() + ROLE_CACHE_TTL_MS,
+  });
+  return resolved;
 }
 
 /**
@@ -252,6 +292,20 @@ export async function getUserRecord(username: string): Promise<UserSession | nul
   const cleanUsername = username.trim();
   if (!cleanUsername) return null;
 
+  const cacheKey = cleanUsername.toLowerCase();
+  const cached = userRecordCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const cacheAndReturn = (val: UserSession | null): UserSession | null => {
+    userRecordCache.set(cacheKey, {
+      value: val,
+      expiresAt: Date.now() + USER_CACHE_TTL_MS,
+    });
+    return val;
+  };
+
   if (isSupabaseConfigured && supabase) {
     try {
       const { data: user } = await supabase
@@ -260,13 +314,13 @@ export async function getUserRecord(username: string): Promise<UserSession | nul
         .ilike('username', cleanUsername)
         .maybeSingle();
       if (user) {
-        return {
+        return cacheAndReturn({
           username: user.username,
           name: user.name,
           role: user.role,
           department: user.department || 'Warehouse Staff',
           unit: user.unit || 'Unit 5 - Spindo',
-        };
+        });
       }
     } catch (err) {
       console.warn('Supabase session user lookup error:', err);
@@ -281,13 +335,13 @@ export async function getUserRecord(username: string): Promise<UserSession | nul
         )
         .get(cleanUsername) as any;
       if (user) {
-        return {
+        return cacheAndReturn({
           username: user.username,
           name: user.name,
           role: user.role,
           department: user.department || 'Warehouse Staff',
           unit: user.unit || 'Unit 5 - Spindo',
-        };
+        });
       }
     } catch (err) {
       console.warn('SQLite session user lookup error:', err);
@@ -296,17 +350,17 @@ export async function getUserRecord(username: string): Promise<UserSession | nul
 
   const users = readUsersFromJson();
   const user = users.find(
-    (u) => u.username.trim().toLowerCase() === cleanUsername.toLowerCase()
+    (u) => u.username.trim().toLowerCase() === cacheKey
   );
-  if (!user) return null;
+  if (!user) return cacheAndReturn(null);
 
-  return {
+  return cacheAndReturn({
     username: user.username,
     name: user.name,
     role: user.role,
     department: user.department || 'Warehouse Staff',
     unit: user.unit || 'Unit 5 - Spindo',
-  };
+  });
 }
 
 export async function getAuthContext(request: Request): Promise<AuthContext | null> {
@@ -314,11 +368,19 @@ export async function getAuthContext(request: Request): Promise<AuthContext | nu
   if (!payload) return null;
 
   // Token hanya membuktikan identitas. Role & data user diambil ulang dari
-  // database agar perubahan role / user yang dihapus langsung berlaku.
-  const currentUser = await getUserRecord(payload.sub);
+  // database (dengan cache TTL singkat & paralel) agar perubahan role / user
+  // yang dihapus tetap cepat berlaku tanpa membebani setiap request API.
+  const [currentUser, tokenRolePerms] = await Promise.all([
+    getUserRecord(payload.sub),
+    payload.role ? getRolePermissions(payload.role) : Promise.resolve(null),
+  ]);
   if (!currentUser) return null;
 
-  const permissions = await getRolePermissions(currentUser.role);
+  const permissions =
+    payload.role && currentUser.role.toLowerCase() === payload.role.toLowerCase()
+      ? tokenRolePerms
+      : await getRolePermissions(currentUser.role);
+
   return {
     user: {
       ...currentUser,

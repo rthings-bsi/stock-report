@@ -9,7 +9,7 @@ import { parseNCProgressRows } from '../lib/parseNCProgress';
 import { parseStockOpnameFile } from '../lib/parseStockOpname';
 import { parseAuditSLocFile } from '../lib/parseAuditSLoc';
 import { parseMB51File } from '../lib/parseMB51';
-import { RolePermissions } from '../types/auth';
+import { RolePermissions, hasProductivityUploadPermission } from '../types/auth';
 import { WarehouseCapacityConfig } from '../types/warehouse';
 
 interface UploadModalProps {
@@ -186,7 +186,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const canUploadProgressNC = isAdmin || Boolean(userPermissions?.canUploadProgressNC ?? userPermissions?.canUploadSAP ?? true);
   const canUploadSTO = isAdmin || Boolean(userPermissions?.canUploadSTO ?? userPermissions?.canUploadSAP ?? true);
   const canUploadAuditSLoc = isAdmin || Boolean(userPermissions?.canUploadAuditSLoc ?? userPermissions?.canUploadSAP ?? true);
-  const canUploadProductivity = isAdmin || Boolean(userPermissions?.canUploadProductivity ?? userPermissions?.canUploadSAP ?? true);
+  const canUploadProductivity =
+    isAdmin ||
+    (userPermissions
+      ? hasProductivityUploadPermission(undefined, userPermissions)
+      : true);
   const canUploadMB51 = canUploadProgressNC || canUploadProductivity;
   const hasAnyUploadPermission = canUploadPipe || canUploadCoil || canUploadLoo || canUploadDamagedPkg || canUploadIncomingPkg || canUploadMB51 || canUploadSTO || canUploadAuditSLoc;
 

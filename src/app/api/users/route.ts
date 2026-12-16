@@ -6,6 +6,7 @@ import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { StoredAccount } from '@/types/auth';
 import {
   hashPassword,
+  invalidateUserRecordCache,
   isAuthContext,
   rejectCrossOrigin,
   requirePermission,
@@ -171,6 +172,7 @@ export async function POST(request: Request) {
         const targetId = targetUser?.id || id;
         const { error } = await supabase.from('users').update(payload).eq('id', targetId);
         if (error) throw error;
+        invalidateUserRecordCache();
         return NextResponse.json({ success: true, message: 'Data user berhasil diperbarui.' });
       }
 
@@ -203,6 +205,7 @@ export async function POST(request: Request) {
         },
       ]);
       if (error) throw error;
+      invalidateUserRecordCache(cleanUsername);
       return NextResponse.json({ success: true, message: 'User baru berhasil ditambahkan.' });
     }
 
@@ -253,6 +256,7 @@ export async function POST(request: Request) {
               `UPDATE users SET username=?, name=?, role=?, department=?, unit=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`
             ).run(cleanUsername, cleanName, cleanRole, cleanDept, cleanUnit, targetId);
           }
+          invalidateUserRecordCache();
           return NextResponse.json({ success: true, message: 'Data user berhasil diperbarui.' });
         }
 
@@ -278,6 +282,7 @@ export async function POST(request: Request) {
           cleanDept,
           cleanUnit
         );
+        invalidateUserRecordCache(cleanUsername);
         return NextResponse.json({ success: true, message: 'User baru berhasil ditambahkan.' });
       } catch (err) {
         console.warn('SQLite user save error, using JSON file fallback:', err);
@@ -325,6 +330,7 @@ export async function POST(request: Request) {
         users[idx].password = await hashPassword(password.trim());
       }
       writeUsersToJson(users);
+      invalidateUserRecordCache();
       return NextResponse.json({ success: true, message: 'Data user berhasil diperbarui.' });
     }
 
@@ -354,6 +360,7 @@ export async function POST(request: Request) {
     };
     users.push(newUser);
     writeUsersToJson(users);
+    invalidateUserRecordCache(cleanUsername);
 
     return NextResponse.json({ success: true, message: 'User baru berhasil ditambahkan.' });
   } catch (error) {
@@ -418,6 +425,7 @@ export async function DELETE(request: Request) {
         }
       }
       await supabase.from('users').delete().eq('id', userToDelete.id);
+      invalidateUserRecordCache(userToDelete.username);
       return NextResponse.json({
         success: true,
         message: `User "${userToDelete.username}" berhasil dihapus.`,
@@ -455,6 +463,7 @@ export async function DELETE(request: Request) {
           }
         }
         db.prepare('DELETE FROM users WHERE id = ?').run(userToDelete.id);
+        invalidateUserRecordCache(userToDelete.username);
         return NextResponse.json({
           success: true,
           message: `User "${userToDelete.username}" berhasil dihapus.`,
@@ -494,6 +503,7 @@ export async function DELETE(request: Request) {
 
     const filtered = users.filter((u) => u.id !== userToDelete.id);
     writeUsersToJson(filtered);
+    invalidateUserRecordCache(userToDelete.username);
     return NextResponse.json({
       success: true,
       message: `User "${userToDelete.username}" berhasil dihapus.`,
