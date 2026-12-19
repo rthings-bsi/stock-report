@@ -6,11 +6,17 @@ import { readExcelFile, readExcelFileRawMatrix, parseExcelFiles, ParsedWarehouse
 import { parseDamagedPackagingFile } from '../lib/parseDamagedPackaging';
 import { parseIncomingPackagingFile } from '../lib/parseIncomingPackaging';
 import { parseNCProgressRows } from '../lib/parseNCProgress';
-import { parseStockOpnameFile } from '../lib/parseStockOpname';
+import {
+  parseStockOpnameFile,
+  parseStockOpnameSubcontFile,
+  parseStockOpnameSubcontPipeFile,
+  isSubcontSTOItem,
+  isCoilOrStripSTOItem,
+} from '../lib/parseStockOpname';
 import { parseAuditSLocFile } from '../lib/parseAuditSLoc';
 import { parseMB51File } from '../lib/parseMB51';
 import { RolePermissions, hasProductivityUploadPermission } from '../types/auth';
-import { WarehouseCapacityConfig } from '../types/warehouse';
+import { WarehouseCapacityConfig, STOScope } from '../types/warehouse';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -176,6 +182,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [packagingFile, setPackagingFile] = useState<File | null>(null);
   const [incomingFile, setIncomingFile] = useState<File | null>(null);
   const [stoFile, setStoFile] = useState<File | null>(null);
+  const [stoSubcontFile, setStoSubcontFile] = useState<File | null>(null);
+  const [stoSubcontPipeFile, setStoSubcontPipeFile] = useState<File | null>(null);
   const [auditSLocFile, setAuditSLocFile] = useState<File | null>(null);
   const [mb51File, setMb51File] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -204,6 +212,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const packagingInputRef = useRef<HTMLInputElement>(null);
   const incomingInputRef = useRef<HTMLInputElement>(null);
   const stoInputRef = useRef<HTMLInputElement>(null);
+  const stoSubcontInputRef = useRef<HTMLInputElement>(null);
+  const stoSubcontPipeInputRef = useRef<HTMLInputElement>(null);
   const auditSLocInputRef = useRef<HTMLInputElement>(null);
   const mb51InputRef = useRef<HTMLInputElement>(null);
 
@@ -218,10 +228,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   })();
 
   const isBackdate = targetDate !== todayStr;
-  const selectedCount = [pipeFile, coilFile, looFile, packagingFile, incomingFile, mb51File, stoFile, auditSLocFile].filter(Boolean).length;
+  const selectedCount = [pipeFile, coilFile, looFile, packagingFile, incomingFile, mb51File, stoFile, stoSubcontFile, stoSubcontPipeFile, auditSLocFile].filter(Boolean).length;
 
   const handleProcessFiles = async () => {
-    if (!pipeFile && !coilFile && !looFile && !packagingFile && !incomingFile && !mb51File && !stoFile && !auditSLocFile) {
+    if (!pipeFile && !coilFile && !looFile && !packagingFile && !incomingFile && !mb51File && !stoFile && !stoSubcontFile && !stoSubcontPipeFile && !auditSLocFile) {
       setErrorMsg('Silakan pilih minimal satu file spreadsheet export SAP (.xlsx / .xls).');
       return;
     }
@@ -237,6 +247,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       let packagingRows: Record<string, unknown>[] = [];
       let incomingRows: Record<string, unknown>[] = [];
       let stoRawMatrix: unknown[][] = [];
+      let stoSubcontRawMatrix: unknown[][] = [];
+      let stoSubcontPipeRawMatrix: unknown[][] = [];
       let auditSLocRawMatrix: unknown[][] = [];
 
       // 1. Baca tiap file secara terisolasi agar error spesifik file terlihat jelas
@@ -315,6 +327,24 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         }
       }
 
+      if (stoSubcontFile && canUploadSTO) {
+        try {
+          stoSubcontRawMatrix = await readExcelFileRawMatrix(stoSubcontFile);
+        } catch (e: unknown) {
+          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+          throw new Error(`File Data Stock Opname Subcont Coil & Strip (${stoSubcontFile.name}): ${m}`);
+        }
+      }
+
+      if (stoSubcontPipeFile && canUploadSTO) {
+        try {
+          stoSubcontPipeRawMatrix = await readExcelFileRawMatrix(stoSubcontPipeFile);
+        } catch (e: unknown) {
+          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+          throw new Error(`File Data Stock Opname Subcont Pipa (${stoSubcontPipeFile.name}): ${m}`);
+        }
+      }
+
       if (auditSLocFile && canUploadAuditSLoc) {
         try {
           auditSLocRawMatrix = await readExcelFileRawMatrix(auditSLocFile);
@@ -387,17 +417,59 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         }
       }
 
-      if (stoFile && canUploadSTO && stoRawMatrix.length > 0) {
-        try {
-          const parsedSto = parseStockOpnameFile(stoRawMatrix);
-          if (!parsedSto || parsedSto.length === 0) {
-            throw new Error('Tidak ada baris data Stock Opname yang valid ditemukan. Pastikan file Excel memuat kolom Material/Batch dan Qty/Actual.');
+      if ((stoFile || stoSubcontFile || stoSubcontPipeFile) && canUploadSTO) {
+        let parsedStoMain: ReturnType<typeof parseStockOpnameFile> = [];
+        let parsedStoSubcont: ReturnType<typeof parseStockOpnameSubcontFile> = [];
+        let parsedStoSubcontPipe: ReturnType<typeof parseStockOpnameSubcontPipeFile> = [];
+
+        if (stoFile && stoRawMatrix.length > 0) {
+          try {
+            parsedStoMain = parseStockOpnameFile(stoRawMatrix);
+            if (!parsedStoMain || parsedStoMain.length === 0) {
+              throw new Error('Tidak ada baris data Stock Opname yang valid ditemukan. Pastikan file Excel memuat kolom Material/Batch dan Qty/Actual.');
+            }
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format kolom Stock Opname tidak sesuai';
+            throw new Error(`Gagal memproses Data Stock Opname: ${m}`);
           }
-          parsedResult.stoData = parsedSto;
+        }
+
+        if (stoSubcontFile && stoSubcontRawMatrix.length > 0) {
+          try {
+            parsedStoSubcont = parseStockOpnameSubcontFile(stoSubcontRawMatrix);
+            if (!parsedStoSubcont || parsedStoSubcont.length === 0) {
+              throw new Error('Tidak ada baris data STO Subcont Coil & Strip yang valid ditemukan. Pastikan file memuat kolom Material Number/Batch, PCS SAP, KG SAP, Actual, dan Subcont.');
+            }
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format kolom STO Subcont Coil & Strip tidak sesuai';
+            throw new Error(`Gagal memproses Data Stock Opname Subcont (Coil & Strip): ${m}`);
+          }
+        }
+
+        if (stoSubcontPipeFile && stoSubcontPipeRawMatrix.length > 0) {
+          try {
+            parsedStoSubcontPipe = parseStockOpnameSubcontPipeFile(stoSubcontPipeRawMatrix);
+            if (!parsedStoSubcontPipe || parsedStoSubcontPipe.length === 0) {
+              throw new Error('Tidak ada baris data STO Subcont Pipa yang valid ditemukan. Pastikan file memuat kolom Kode Material, PCS LT, KG, TOTAL, Keterangan, dan Subcont.');
+            }
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format kolom STO Subcont Pipa tidak sesuai';
+            throw new Error(`Gagal memproses Data Stock Opname Subcont (Pipa): ${m}`);
+          }
+        }
+
+        const combinedSto = [...parsedStoMain, ...parsedStoSubcont, ...parsedStoSubcontPipe];
+        if (combinedSto.length > 0) {
+          parsedResult.stoData = combinedSto;
+          const scopes = new Set<STOScope>();
+          for (const item of combinedSto) {
+            if (!isSubcontSTOItem(item)) scopes.add('main');
+            else if (isCoilOrStripSTOItem(item)) scopes.add('subcont_coil');
+            else scopes.add('subcont_pipe');
+          }
+          parsedResult.stoScopes = scopes.size >= 3 ? ['all'] : Array.from(scopes);
+          parsedResult.stoScope = parsedResult.stoScopes.length === 1 ? parsedResult.stoScopes[0] : 'all';
           uploadedCategories.push('sto');
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format kolom Stock Opname tidak sesuai';
-          throw new Error(`Gagal memproses Data Stock Opname: ${m}`);
         }
       }
 
@@ -511,6 +583,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       setPackagingFile(null);
       setIncomingFile(null);
       setStoFile(null);
+      setStoSubcontFile(null);
+      setStoSubcontPipeFile(null);
       setAuditSLocFile(null);
       setMb51File(null);
       onClose();
@@ -670,7 +744,25 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               inputRef={stoInputRef}
             />
 
-            {/* 8. Data Audit SLoc Harian */}
+            {/* 8. Data Stock Opname Subcont (Coil & Strip) */}
+            <UploadItemRow
+              canUpload={canUploadSTO}
+              title="Data Stock Opname Subcont (Coil & Strip)"
+              file={stoSubcontFile}
+              onFileChange={setStoSubcontFile}
+              inputRef={stoSubcontInputRef}
+            />
+
+            {/* 9. Data Stock Opname Subcont (Pipa) */}
+            <UploadItemRow
+              canUpload={canUploadSTO}
+              title="Data Stock Opname Subcont (Pipa)"
+              file={stoSubcontPipeFile}
+              onFileChange={setStoSubcontPipeFile}
+              inputRef={stoSubcontPipeInputRef}
+            />
+
+            {/* 10. Data Audit SLoc Harian */}
             <UploadItemRow
               canUpload={canUploadAuditSLoc}
               title="Data Audit SLoc Harian"

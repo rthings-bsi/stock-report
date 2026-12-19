@@ -7,8 +7,10 @@ import {
   saveNormalizedNcProgressChunkToSupabase,
   deleteNormalizedSnapshotFromSupabase,
   deleteAllNormalizedSnapshotsFromSupabase,
+  mergeStockOpnameRows,
 } from '../../../lib/supabaseNormalized';
-import { calculateSTOPeriodSummary } from '../../../lib/parseStockOpname';
+import { calculateSTOPeriodSummary, matchesStoScopes } from '../../../lib/parseStockOpname';
+import { STOScope } from '@/types/warehouse';
 import { calculateAuditSLocPeriodSummary } from '../../../lib/parseAuditSLoc';
 import { sanitizeMaterialCodeItems } from '../../../lib/materialCode';
 import { mergeLooAndPipeStock } from '../../../lib/looMerge';
@@ -186,18 +188,26 @@ export async function GET(request: Request) {
             }
           }
 
-          let query = supabase.from('stock_opname').select('data_json, snapshot_key');
-          if (targetKey === 'latest') {
-            query = query.order('snapshot_key', { ascending: false }).limit(1);
-          } else {
-            query = query.eq('snapshot_key', targetKey).limit(1);
+          let resolvedStoKey = targetKey;
+          if (resolvedStoKey === 'latest') {
+            const { data: latestStoKeyRow } = await supabase
+              .from('stock_opname')
+              .select('snapshot_key')
+              .order('snapshot_key', { ascending: false })
+              .limit(1);
+            if (latestStoKeyRow && latestStoKeyRow.length > 0) {
+              resolvedStoKey = latestStoKeyRow[0].snapshot_key;
+            }
           }
-          let { data: rows } = await query;
 
-          if (rows && rows.length > 0 && rows[0].data_json) {
-            const raw = rows[0].data_json;
-            const stoData = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (Array.isArray(stoData) && stoData.length > 0) {
+          if (resolvedStoKey !== 'latest') {
+            const { data: rows } = await supabase
+              .from('stock_opname')
+              .select('id, data_json')
+              .eq('snapshot_key', resolvedStoKey)
+              .order('id', { ascending: true });
+            const stoData = mergeStockOpnameRows(rows);
+            if (stoData.length > 0) {
               return NextResponse.json({ success: true, stoData, data: stoData, source: 'supabase_normalized' });
             }
           }
@@ -251,16 +261,41 @@ export async function GET(request: Request) {
 
       if (periods.length === 0 && isSupabaseConfigured && supabase) {
         try {
-          const { data: normRows, error: normErr } = await supabase
+          const { data: keyRows, error: keyErr } = await supabase
             .from('stock_opname')
-            .select('snapshot_key, data_json')
+            .select('snapshot_key')
             .order('snapshot_key', { ascending: false })
-            .limit(12);
-          if (!normErr && normRows && normRows.length > 0) {
-            for (const r of [...normRows].reverse()) {
-              const items = parseJsonSafe(r.data_json, []);
-              if (Array.isArray(items) && items.length > 0) {
-                periods.push(calculateSTOPeriodSummary(items, r.snapshot_key, ''));
+            .limit(200);
+          if (!keyErr && keyRows && keyRows.length > 0) {
+            const uniqueKeys: string[] = [];
+            const seen = new Set<string>();
+            for (const kr of keyRows) {
+              const sk = kr.snapshot_key;
+              if (sk && !seen.has(sk)) {
+                seen.add(sk);
+                uniqueKeys.push(sk);
+                if (uniqueKeys.length >= 12) break;
+              }
+            }
+            if (uniqueKeys.length > 0) {
+              const { data: normRows, error: normErr } = await supabase
+                .from('stock_opname')
+                .select('id, snapshot_key, data_json')
+                .in('snapshot_key', uniqueKeys)
+                .order('id', { ascending: true });
+              if (!normErr && normRows && normRows.length > 0) {
+                const grouped = new Map<string, Array<{ data_json?: unknown }>>();
+                for (const r of normRows) {
+                  const arr = grouped.get(r.snapshot_key) || [];
+                  arr.push(r);
+                  grouped.set(r.snapshot_key, arr);
+                }
+                for (const sk of [...uniqueKeys].reverse()) {
+                  const items = mergeStockOpnameRows(grouped.get(sk));
+                  if (items.length > 0) {
+                    periods.push(calculateSTOPeriodSummary(items, sk, ''));
+                  }
+                }
               }
             }
           }
@@ -861,8 +896,13 @@ export async function POST(request: Request) {
       const dateKey = body.snapshotKey || `snap_${new Date().toISOString().slice(0, 10)}`;
       const nowStr = body.lastUpdated || new Date().toLocaleString('id-ID');
       const chunkIndex = Number(body.chunkIndex) || 0;
-      const totalChunks = Math.max(1, Number(body.totalChunks) || 1);
-      const isLastChunk = chunkIndex >= totalChunks - 1;
+      const VALID_SCOPES: STOScope[] = ['main', 'subcont', 'subcont_coil', 'subcont_pipe', 'all'];
+      const rawScopes: STOScope[] = Array.isArray(body.stoScopes)
+        ? body.stoScopes.filter((s: unknown): s is STOScope => VALID_SCOPES.includes(s as STOScope))
+        : [];
+      const fallbackScope: STOScope = VALID_SCOPES.includes(body.stoScope as STOScope) ? body.stoScope : 'all';
+      const stoScopes: STOScope[] = rawScopes.length > 0 ? rawScopes : [fallbackScope];
+      const isFullStoReplace = stoScopes.includes('all');
       const stoList = Array.isArray(body.stoData) ? body.stoData : [];
 
       if (stoList.length > 0) {
@@ -871,13 +911,17 @@ export async function POST(request: Request) {
         if (db) {
           try {
             let mergedLocal = stoList;
-            if (chunkIndex > 0) {
+            if (chunkIndex > 0 || !isFullStoReplace) {
               const cur = db
                 .prepare('SELECT sto_data FROM warehouse_snapshots WHERE snapshot_key = ? LIMIT 1')
                 .get(dateKey) as { sto_data?: string } | undefined;
               const prev = cur?.sto_data ? parseJsonSafe(cur.sto_data, []) : [];
               if (Array.isArray(prev) && prev.length > 0) {
-                mergedLocal = [...prev, ...stoList];
+                if (chunkIndex > 0) {
+                  mergedLocal = [...prev, ...stoList];
+                } else {
+                  mergedLocal = [...prev.filter((i: any) => !matchesStoScopes(i, stoScopes)), ...stoList];
+                }
               }
             }
             db.prepare(`
@@ -899,59 +943,60 @@ export async function POST(request: Request) {
         let supaOk = false;
         if (isSupabaseConfigured && supabase) {
           try {
-            const { error: snapErr } = await supabase
-              .from('snapshots')
-              .upsert({ snapshot_key: dateKey, last_updated: nowStr }, { onConflict: 'snapshot_key' });
-            if (snapErr) throw snapErr;
+            let rowsToInsert = stoList;
+            // O(N) append-only per chunk: chunk 0 reset sesuai stoScopes ('all' | 'main' | 'subcont_coil' | 'subcont_pipe'), chunk 1..K-1 hanya INSERT baris baru
+            if (chunkIndex === 0) {
+              const { error: snapErr } = await supabase
+                .from('snapshots')
+                .upsert({ snapshot_key: dateKey, last_updated: nowStr }, { onConflict: 'snapshot_key' });
+              if (snapErr) throw snapErr;
 
-            let mergedSto = stoList;
-            let existingId: number | string | null = null;
-            if (chunkIndex > 0) {
-              const { data: existingStoRow, error: fetchErr } = await supabase
-                .from('stock_opname')
-                .select('id, data_json')
-                .eq('snapshot_key', dateKey)
-                .limit(1)
-                .maybeSingle();
-              if (fetchErr) throw fetchErr;
-              if (existingStoRow) {
-                existingId = existingStoRow.id ?? null;
-                const prev = parseJsonSafe(existingStoRow.data_json, []);
-                if (Array.isArray(prev) && prev.length > 0) {
-                  mergedSto = [...prev, ...stoList];
+              if (isFullStoReplace) {
+                const { error: delErr } = await supabase
+                  .from('stock_opname')
+                  .delete()
+                  .eq('snapshot_key', dateKey);
+                if (delErr) throw delErr;
+              } else {
+                const { data: existingRows, error: exErr } = await supabase
+                  .from('stock_opname')
+                  .select('id, data_json')
+                  .eq('snapshot_key', dateKey);
+                if (exErr) throw exErr;
+
+                const idsToDelete: Array<number | string> = [];
+                const keptFromMixed: any[] = [];
+                const replacePredicate = (item: any) => matchesStoScopes(item, stoScopes);
+
+                for (const row of existingRows || []) {
+                  const arr = parseJsonSafe(row.data_json, []);
+                  if (!Array.isArray(arr) || arr.length === 0) continue;
+                  if (arr.some(replacePredicate)) {
+                    idsToDelete.push(row.id);
+                    const kept = arr.filter((item: any) => !replacePredicate(item));
+                    if (kept.length > 0) keptFromMixed.push(...kept);
+                  }
+                }
+
+                if (idsToDelete.length > 0) {
+                  const { error: delErr } = await supabase
+                    .from('stock_opname')
+                    .delete()
+                    .in('id', idsToDelete);
+                  if (delErr) throw delErr;
+                }
+
+                if (keptFromMixed.length > 0) {
+                  rowsToInsert = [...keptFromMixed, ...stoList];
                 }
               }
             }
 
-            if (chunkIndex > 0 && existingId !== null) {
-              const { error: updErr } = await supabase
-                .from('stock_opname')
-                .update({ data_json: mergedSto })
-                .eq('id', existingId);
-              if (updErr) throw updErr;
-            } else {
-              const { error: delErr } = await supabase
-                .from('stock_opname')
-                .delete()
-                .eq('snapshot_key', dateKey);
-              if (delErr) throw delErr;
-              const { error: insErr } = await supabase
-                .from('stock_opname')
-                .insert([{ snapshot_key: dateKey, data_json: mergedSto }]);
-              if (insErr) throw insErr;
-            }
+            const { error: insErr } = await supabase
+              .from('stock_opname')
+              .insert([{ snapshot_key: dateKey, data_json: rowsToInsert }]);
+            if (insErr) throw insErr;
 
-            if (isLastChunk && mergedSto.length < 5000) {
-              const { error: legErr } = await supabase
-                .from('warehouse_snapshots')
-                .upsert(
-                  { snapshot_key: dateKey, last_updated: nowStr, sto_data: mergedSto },
-                  { onConflict: 'snapshot_key' }
-                );
-              if (legErr) {
-                console.warn('Supabase legacy STO mirror warning:', legErr);
-              }
-            }
             supaOk = true;
           } catch (supaErr) {
             console.error('Supabase STO module save error:', supaErr);

@@ -97,9 +97,11 @@ import {
   WarehouseCapacityConfig,
   DEFAULT_PIPE_CAPACITIES,
   DEFAULT_COIL_CAPACITIES,
-  DEFAULT_COIL_AREA_LABELS
+  DEFAULT_COIL_AREA_LABELS,
+  STOScope,
 } from '@/types/warehouse';
 import { ParsedWarehouseState } from '@/lib/parser';
+import { matchesStoScopes } from '@/lib/parseStockOpname';
 import { cn, formatTon, formatPercent } from '@/lib/utils';
 
 const VALID_TABS = [
@@ -124,27 +126,42 @@ const VALID_TABS = [
 
 type TabType = (typeof VALID_TABS)[number];
 
-const STO_CHUNK_SIZE = 1000;
+const STO_CHUNK_MAX_BYTES = 2_200_000;
+const STO_UPLOAD_CONCURRENCY = 3;
+
+function buildStoChunksBySize(stoData: StockOpnameItem[]): StockOpnameItem[][] {
+  const chunks: StockOpnameItem[][] = [];
+  let current: StockOpnameItem[] = [];
+  let currentBytes = 2; // []
+
+  for (const item of stoData) {
+    const itemLen = JSON.stringify(item).length + 1;
+    if (current.length > 0 && currentBytes + itemLen > STO_CHUNK_MAX_BYTES) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 2;
+    }
+    current.push(item);
+    currentBytes += itemLen;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
 
 async function postStoDataChunked(params: {
   snapshotKey: string;
   lastUpdated: string;
   targetDate?: string;
   stoData: StockOpnameItem[];
+  stoScopes?: STOScope[];
   onProgress?: (status: string) => void;
 }): Promise<{ ok: boolean; error?: string }> {
-  const { snapshotKey, lastUpdated, targetDate, stoData, onProgress } = params;
-  const totalChunks = Math.ceil(stoData.length / STO_CHUNK_SIZE);
-  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-    onProgress?.(
-      totalChunks > 1
-        ? `Menyimpan data Stock Opname (${chunkIndex + 1}/${totalChunks})...`
-        : 'Menyimpan data Stock Opname (STO)...'
-    );
-    const chunk = stoData.slice(
-      chunkIndex * STO_CHUNK_SIZE,
-      (chunkIndex + 1) * STO_CHUNK_SIZE
-    );
+  const { snapshotKey, lastUpdated, targetDate, stoData, stoScopes = ['all'], onProgress } = params;
+  const chunks = buildStoChunksBySize(stoData);
+  const totalChunks = chunks.length;
+  if (totalChunks === 0) return { ok: true };
+
+  const uploadOne = async (chunkIndex: number): Promise<{ ok: boolean; error?: string }> => {
     const stoRes = await fetch('/api/warehouse?module=sto', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -154,7 +171,8 @@ async function postStoDataChunked(params: {
         targetDate,
         chunkIndex,
         totalChunks,
-        stoData: chunk,
+        stoScopes: chunkIndex === 0 ? stoScopes : undefined,
+        stoData: chunks[chunkIndex],
       }),
     });
     const stoJson = await stoRes.json().catch(() => null);
@@ -162,14 +180,43 @@ async function postStoDataChunked(params: {
       const errText = stoJson?.error || `HTTP ${stoRes.status}`;
       return {
         ok: false,
-        error:
-          totalChunks > 1
-            ? `${errText} (bagian ${chunkIndex + 1}/${totalChunks})`
-            : errText,
+        error: totalChunks > 1 ? `${errText} (bagian ${chunkIndex + 1}/${totalChunks})` : errText,
       };
     }
-  }
-  return { ok: true };
+    return { ok: true };
+  };
+
+  // Chunk 0 wajib selesai dulu agar server mereset snapshot lama sebelum chunk berikutnya append
+  onProgress?.(
+    totalChunks > 1
+      ? `Menyimpan data Stock Opname (1/${totalChunks})...`
+      : 'Menyimpan data Stock Opname (STO)...'
+  );
+  const firstRes = await uploadOne(0);
+  if (!firstRes.ok || totalChunks === 1) return firstRes;
+
+  let completed = 1;
+  let nextIdx = 1;
+  let firstError: string | undefined;
+
+  const worker = async () => {
+    while (!firstError && nextIdx < totalChunks) {
+      const idx = nextIdx++;
+      const res = await uploadOne(idx);
+      if (!res.ok) {
+        firstError = res.error;
+        return;
+      }
+      completed++;
+      onProgress?.(`Menyimpan data Stock Opname (${completed}/${totalChunks})...`);
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(STO_UPLOAD_CONCURRENCY, totalChunks - 1) }, worker)
+  );
+
+  return firstError ? { ok: false, error: firstError } : { ok: true };
 }
 
 export default function Home() {
@@ -1004,7 +1051,18 @@ export default function Home() {
     const nextDamagedPackagingData = hasDamagedPkg ? newState.damagedPackagingData! : (damagedPackagingData.length > 0 ? damagedPackagingData : (currentSaved.damagedPackagingData || []));
     const nextIncomingPackagingData = hasIncomingPkg ? newState.incomingPackagingData! : (incomingPackagingData.length > 0 ? incomingPackagingData : (currentSaved.incomingPackagingData || []));
     const nextNcProgressData = hasProgressNC ? newState.ncProgressData! : (ncProgressData.length > 0 ? ncProgressData : (currentSaved.ncProgressData || []));
-    const nextStoData = hasSTO ? (newState.stoData || []) : (isSameSnapshot ? stoData : []);
+    const stoScopes: STOScope[] =
+      newState.stoScopes && newState.stoScopes.length > 0
+        ? newState.stoScopes
+        : [newState.stoScope || 'all'];
+    const isFullStoReplace = stoScopes.includes('all');
+    const nextStoData = hasSTO
+      ? !isFullStoReplace && isSameSnapshot
+        ? [...stoData.filter((i) => !matchesStoScopes(i, stoScopes)), ...(newState.stoData || [])]
+        : newState.stoData || []
+      : isSameSnapshot
+      ? stoData
+      : [];
     const nextAuditSLocData = hasAuditSLoc ? (newState.auditSLocData || []) : (isSameSnapshot ? auditSLocData : []);
 
     if (hasPipe) {
@@ -1177,10 +1235,21 @@ export default function Home() {
           lastUpdated: nowStr,
           targetDate: newState.targetDate,
           stoData: newState.stoData,
+          stoScopes,
           onProgress,
         });
         if (!stoSave.ok) {
           syncErrors.push(`Gagal menyimpan data STO: ${stoSave.error}`);
+        } else if (!isFullStoReplace && !isSameSnapshot) {
+          try {
+            const refreshRes = await fetch(`/api/warehouse?module=sto&key=${encodeURIComponent(snapshotKey)}`, {
+              cache: 'no-store',
+            });
+            const refreshJson = await refreshRes.json().catch(() => null);
+            if (refreshRes.ok && Array.isArray(refreshJson?.stoData) && refreshJson.stoData.length > 0) {
+              setStoData(refreshJson.stoData);
+            }
+          } catch {}
         }
       }
 

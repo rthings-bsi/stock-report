@@ -19,6 +19,7 @@ import {
   calculateSTOSLocRecap,
   calculateSTOPeriodSummary,
   isCoilOrStripSTOItem,
+  isSubcontSTOItem,
   normalizeStockOpnameItem
 } from '@/lib/parseStockOpname';
 import { exportStockOpnameToExcel } from '@/lib/exportStockOpnameExcel';
@@ -40,6 +41,7 @@ import {
   ArrowUp,
   ArrowDown,
   Building2,
+  Factory,
   MapPin,
   Maximize2,
   Minimize2,
@@ -136,9 +138,11 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   };
 
   // Filter & Search States
+  const [locationScope, setLocationScope] = useState<'gudang' | 'subcont'>('gudang');
   const [materialFilter, setMaterialFilter] = useState<STOMaterialCategoryFilter>('ALL');
   const [activeTab, setActiveTab] = useState<'ALL' | 'SESUAI' | 'SELISIH_MINUS' | 'SELISIH_PLUS'>('ALL');
   const [selectedGudang, setSelectedGudang] = useState<string>('ALL');
+  const [selectedSubcont, setSelectedSubcont] = useState<string>('ALL');
   const [selectedSLoc, setSelectedSLoc] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -231,43 +235,80 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 25;
 
-  // Hitung jumlah & subset item berdasarkan kategori (Pipa vs Coil & Strip)
+  // Pisahkan data Gudang internal vs Subcont secara ketat
+  const locationCounts = useMemo(() => {
+    let gudang = 0;
+    let subcont = 0;
+    for (const item of items) {
+      if (isSubcontSTOItem(item)) subcont++;
+      else gudang++;
+    }
+    return { gudang, subcont };
+  }, [items]);
+
+  const locationItems = useMemo(() => {
+    return items.filter((item) =>
+      locationScope === 'subcont' ? isSubcontSTOItem(item) : !isSubcontSTOItem(item)
+    );
+  }, [items, locationScope]);
+
+  // Hitung jumlah & subset item berdasarkan kategori (Pipa vs Coil & Strip) dalam scope lokasi aktif
   const categoryCounts = useMemo(() => {
     let pipe = 0;
     let coilStrip = 0;
-    for (const item of items) {
+    for (const item of locationItems) {
       if (isCoilOrStripSTOItem(item)) coilStrip++;
       else pipe++;
     }
-    return { all: items.length, pipe, coilStrip };
-  }, [items]);
+    return { all: locationItems.length, pipe, coilStrip };
+  }, [locationItems]);
 
   const categoryItems = useMemo(() => {
-    if (materialFilter === 'ALL') return items;
-    if (materialFilter === 'COIL_STRIP') return items.filter(isCoilOrStripSTOItem);
-    return items.filter((item) => !isCoilOrStripSTOItem(item));
-  }, [items, materialFilter]);
+    if (materialFilter === 'ALL') return locationItems;
+    if (materialFilter === 'COIL_STRIP') return locationItems.filter(isCoilOrStripSTOItem);
+    return locationItems.filter((item) => !isCoilOrStripSTOItem(item));
+  }, [locationItems, materialFilter]);
 
-  // Daftar opsi Gudang & SLoc yang tersedia
+  const getSubcontLabel = (item: StockOpnameItem): string =>
+    (item.subcontName || item.gudang.replace(/^subcont\s*[-:]?\s*/i, '') || 'Subcont').trim();
+
+  // Daftar opsi Gudang internal / Subcont / SLoc sesuai locationScope aktif
   const availableGudangs = useMemo(() => {
+    if (locationScope !== 'gudang') return [];
     const set = new Set<string>();
     categoryItems.forEach((i) => {
       if (i.gudang) set.add(i.gudang);
     });
     return Array.from(set).sort();
-  }, [categoryItems]);
+  }, [categoryItems, locationScope]);
 
-  const availableSLocs = useMemo(() => {
+  const availableSubconts = useMemo(() => {
+    if (locationScope !== 'subcont') return [];
     const set = new Set<string>();
     categoryItems.forEach((i) => {
-      if (selectedGudang === 'ALL' || i.gudang === selectedGudang) {
-        if (i.sloc) set.add(i.sloc);
-      }
+      set.add(getSubcontLabel(i));
     });
     return Array.from(set).sort();
-  }, [categoryItems, selectedGudang]);
+  }, [categoryItems, locationScope]);
 
-  // Reset Gudang/SLoc filter if not available under selected category
+  const availableSLocs = useMemo(() => {
+    if (locationScope !== 'gudang') return [];
+    const set = new Set<string>();
+    categoryItems.forEach((i) => {
+      if (selectedGudang !== 'ALL' && i.gudang !== selectedGudang) return;
+      if (i.sloc) set.add(i.sloc);
+    });
+    return Array.from(set).sort();
+  }, [categoryItems, locationScope, selectedGudang]);
+
+  // Reset sub-filter saat scope lokasi atau kategori berubah
+  useEffect(() => {
+    setSelectedGudang('ALL');
+    setSelectedSubcont('ALL');
+    setSelectedSLoc('ALL');
+    setSlocGudangFilter('ALL');
+  }, [locationScope]);
+
   useEffect(() => {
     if (selectedGudang !== 'ALL' && !availableGudangs.includes(selectedGudang)) {
       setSelectedGudang('ALL');
@@ -275,16 +316,26 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   }, [materialFilter, availableGudangs, selectedGudang]);
 
   useEffect(() => {
+    if (selectedSubcont !== 'ALL' && !availableSubconts.includes(selectedSubcont)) {
+      setSelectedSubcont('ALL');
+    }
+  }, [materialFilter, availableSubconts, selectedSubcont]);
+
+  useEffect(() => {
     if (selectedSLoc !== 'ALL' && !availableSLocs.includes(selectedSLoc)) {
       setSelectedSLoc('ALL');
     }
   }, [selectedGudang, availableSLocs, selectedSLoc]);
 
-  // Filter items berdasarkan Kategori, Gudang, SLoc, Tab, dan Search
+  // Filter items berdasarkan Scope Lokasi, Kategori, Gudang/Subcont, SLoc, Tab, dan Search
   const filteredItems = useMemo(() => {
     return categoryItems.filter((item) => {
-      if (selectedGudang !== 'ALL' && item.gudang !== selectedGudang) return false;
-      if (selectedSLoc !== 'ALL' && item.sloc !== selectedSLoc) return false;
+      if (locationScope === 'gudang') {
+        if (selectedGudang !== 'ALL' && item.gudang !== selectedGudang) return false;
+        if (selectedSLoc !== 'ALL' && item.sloc !== selectedSLoc) return false;
+      } else {
+        if (selectedSubcont !== 'ALL' && getSubcontLabel(item) !== selectedSubcont) return false;
+      }
 
       if (activeTab === 'SESUAI' && item.status !== 'SESUAI') return false;
       if (activeTab === 'SELISIH_MINUS' && item.status !== 'SELISIH_MINUS') return false;
@@ -313,7 +364,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
 
       return true;
     });
-  }, [categoryItems, selectedGudang, selectedSLoc, activeTab, searchQuery]);
+  }, [categoryItems, locationScope, selectedGudang, selectedSubcont, selectedSLoc, activeTab, searchQuery]);
 
   // Total terhitung untuk baris footer tabel terfilter
   const filteredTotals = useMemo(() => {
@@ -358,7 +409,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   // Reset page jika filter berubah
   useEffect(() => {
     setCurrentPage(1);
-  }, [materialFilter, activeTab, selectedGudang, selectedSLoc, searchQuery]);
+  }, [locationScope, materialFilter, activeTab, selectedGudang, selectedSubcont, selectedSLoc, searchQuery]);
 
   // Ringkasan KPI dan Rekap
   const summary: StockOpnameSummary = useMemo(() => {
@@ -1652,49 +1703,86 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         className="z-40"
         filterBar={
           <>
-            {/* Segmented Filter Kategori: Semua / STO Pipa / STO Coil & Strip */}
-            <div className={SURFACE_SEGMENT_WRAP}>
-              {(
-                [
-                  { id: 'ALL', label: 'Semua', count: categoryCounts.all },
-                  { id: 'PIPE', label: 'STO Pipa', count: categoryCounts.pipe },
-                  { id: 'COIL_STRIP', label: 'STO Coil & Strip', count: categoryCounts.coilStrip },
-                ] as const
-              ).map((opt) => {
-                const isActive = materialFilter === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setMaterialFilter(opt.id)}
-                    className={cn(
-                      SURFACE_SEGMENT_BTN(isActive),
-                      'inline-flex items-center gap-1.5'
-                    )}
-                  >
-                    <span>{opt.label}</span>
-                    <span
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Toggle 2 arah: Gudang internal vs Subcont */}
+              <div className={SURFACE_SEGMENT_WRAP}>
+                {(
+                  [
+                    { id: 'gudang', label: 'Gudang', count: locationCounts.gudang },
+                    { id: 'subcont', label: 'Subcont', count: locationCounts.subcont },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = locationScope === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setLocationScope(opt.id)}
                       className={cn(
-                        'px-1.5 py-0.2 rounded-full text-[10px] font-tabular',
-                        isActive
-                          ? 'bg-white/20 text-white font-bold'
-                          : 'bg-white text-[#59575c] border border-[#e6e2db]'
+                        SURFACE_SEGMENT_BTN(isActive),
+                        'inline-flex items-center gap-1.5'
                       )}
                     >
-                      {formatQty(opt.count)}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span>{opt.label}</span>
+                      <span
+                        className={cn(
+                          'px-1.5 py-0.2 rounded-full text-[10px] font-tabular',
+                          isActive
+                            ? 'bg-white/20 text-white font-bold'
+                            : 'bg-white text-[#59575c] border border-[#e6e2db]'
+                        )}
+                      >
+                        {formatQty(opt.count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Segmented Filter Kategori: Semua / STO Pipa / STO Coil & Strip */}
+              <div className={SURFACE_SEGMENT_WRAP}>
+                {(
+                  [
+                    { id: 'ALL', label: 'Semua', count: categoryCounts.all },
+                    { id: 'PIPE', label: 'STO Pipa', count: categoryCounts.pipe },
+                    { id: 'COIL_STRIP', label: 'STO Coil & Strip', count: categoryCounts.coilStrip },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = materialFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setMaterialFilter(opt.id)}
+                      className={cn(
+                        SURFACE_SEGMENT_BTN(isActive),
+                        'inline-flex items-center gap-1.5'
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      <span
+                        className={cn(
+                          'px-1.5 py-0.2 rounded-full text-[10px] font-tabular',
+                          isActive
+                            ? 'bg-white/20 text-white font-bold'
+                            : 'bg-white text-[#59575c] border border-[#e6e2db]'
+                        )}
+                      >
+                        {formatQty(opt.count)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Search, Gudang, SLoc & Reset */}
+            {/* Search, Dropdown Lokasi (Gudang atau Subcont), SLoc (khusus Gudang) & Reset */}
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] sm:w-56">
+              <div className="relative min-w-[180px] sm:w-52">
                 <Search className="h-3.5 w-3.5 text-[#787470] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Cari Material, Batch, Label, SLoc..."
+                  placeholder="Cari Material, Batch, Label..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="h-9 w-full pl-9 pr-7 rounded-full border border-[#e6e2db] bg-[#faf8f5] hover:bg-white hover:border-[#006041]/35 text-xs text-[#1a4034] placeholder:text-[#8c8882] focus:bg-white focus:outline-none focus:border-[#006041] focus:ring-2 focus:ring-[#006041]/15 transition-all shadow-2xs"
@@ -1711,38 +1799,56 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 )}
               </div>
 
-              <BannerSelect
-                variant="surface"
-                align="right"
-                value={selectedGudang}
-                onChange={setSelectedGudang}
-                icon={Building2}
-                title="Filter Gudang"
-                options={[
-                  { value: 'ALL', label: `Semua Gudang (${availableGudangs.length})` },
-                  ...availableGudangs.map((g) => ({ value: g, label: g })),
-                ]}
-              />
+              {locationScope === 'gudang' ? (
+                <>
+                  <BannerSelect
+                    variant="surface"
+                    align="right"
+                    value={selectedGudang}
+                    onChange={setSelectedGudang}
+                    icon={Building2}
+                    title="Filter Gudang"
+                    options={[
+                      { value: 'ALL', label: `Semua Gudang (${availableGudangs.length})` },
+                      ...availableGudangs.map((g) => ({ value: g, label: g })),
+                    ]}
+                  />
 
-              <BannerSelect
-                variant="surface"
-                align="right"
-                value={selectedSLoc}
-                onChange={setSelectedSLoc}
-                icon={MapPin}
-                title="Filter SLoc"
-                options={[
-                  { value: 'ALL', label: `Semua SLoc (${availableSLocs.length})` },
-                  ...availableSLocs.map((sloc) => ({ value: sloc, label: sloc })),
-                ]}
-              />
+                  <BannerSelect
+                    variant="surface"
+                    align="right"
+                    value={selectedSLoc}
+                    onChange={setSelectedSLoc}
+                    icon={MapPin}
+                    title="Filter SLoc"
+                    options={[
+                      { value: 'ALL', label: `Semua SLoc (${availableSLocs.length})` },
+                      ...availableSLocs.map((sloc) => ({ value: sloc, label: sloc })),
+                    ]}
+                  />
+                </>
+              ) : (
+                <BannerSelect
+                  variant="surface"
+                  align="right"
+                  value={selectedSubcont}
+                  onChange={setSelectedSubcont}
+                  icon={Factory}
+                  title="Filter Subcont"
+                  options={[
+                    { value: 'ALL', label: `Semua Subcont (${availableSubconts.length})` },
+                    ...availableSubconts.map((s) => ({ value: s, label: s })),
+                  ]}
+                />
+              )}
 
-              {(materialFilter !== 'ALL' || selectedGudang !== 'ALL' || selectedSLoc !== 'ALL' || searchQuery || activeTab !== 'ALL') && (
+              {(materialFilter !== 'ALL' || selectedGudang !== 'ALL' || selectedSubcont !== 'ALL' || selectedSLoc !== 'ALL' || searchQuery || activeTab !== 'ALL') && (
                 <button
                   type="button"
                   onClick={() => {
                     setMaterialFilter('ALL');
                     setSelectedGudang('ALL');
+                    setSelectedSubcont('ALL');
                     setSelectedSLoc('ALL');
                     setSlocGudangFilter('ALL');
                     setSearchQuery('');

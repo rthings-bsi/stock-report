@@ -224,6 +224,20 @@ function parseJsonArraySafe(v: any): any[] {
   return [];
 }
 
+/** Menggabungkan array `data_json` dari satu atau beberapa baris chunk `stock_opname` untuk snapshot yang sama. */
+export function mergeStockOpnameRows(rows: Array<{ data_json?: unknown }> | null | undefined): any[] {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  if (rows.length === 1) return parseJsonArraySafe(rows[0]?.data_json);
+  const merged: any[] = [];
+  for (const row of rows) {
+    const arr = parseJsonArraySafe(row?.data_json);
+    if (arr.length > 0) {
+      merged.push(...arr);
+    }
+  }
+  return merged;
+}
+
 function parseJsonObjectSafe(v: any): Record<string, any> {
   if (v && typeof v === 'object' && !Array.isArray(v)) return v;
   if (typeof v === 'string') {
@@ -532,7 +546,7 @@ export async function getNormalizedSnapshotFromSupabase(
       ? fetchAllSnapshotRows(supabase, 'nc_progress', snapshotKey)
       : Promise.resolve({ data: [] as any[] }),
     includeSto
-      ? supabase.from('stock_opname').select('*').eq('snapshot_key', snapshotKey).limit(1)
+      ? supabase.from('stock_opname').select('id, data_json').eq('snapshot_key', snapshotKey).order('id', { ascending: true })
       : Promise.resolve({ data: [] as any }),
     includeCustomerBreakdown
       ? supabase.from('customer_breakdown').select('*').eq('snapshot_key', snapshotKey)
@@ -645,11 +659,8 @@ export async function getNormalizedSnapshotFromSupabase(
   // 11. NC Progress
   const ncProgressData = ncProgDataRows.map(mapNcProgressRow);
 
-  // 12. Stock Opname
-  const stoRow = stoDataRows && stoDataRows.length > 0 ? stoDataRows[0] : null;
-  const stoData = stoRow?.data_json
-    ? (typeof stoRow.data_json === 'string' ? JSON.parse(stoRow.data_json) : stoRow.data_json)
-    : [];
+  // 12. Stock Opname (gabungkan seluruh chunk row untuk snapshot_key yang sama)
+  const stoData = mergeStockOpnameRows(stoDataRows);
 
   // 13. Customer Breakdown fallback
   let customerBreakdown = core.customerBreakdown;
@@ -769,10 +780,10 @@ export async function getRawNormalizedSnapshotPartFromSupabase(
   if (part === 'sto') {
     const { data: stoRows } = await supabase
       .from('stock_opname')
-      .select('data_json')
+      .select('id, data_json')
       .eq('snapshot_key', snapshotKey)
-      .limit(1);
-    const stoArr = stoRows && stoRows.length > 0 ? parseJsonArraySafe(stoRows[0].data_json) : [];
+      .order('id', { ascending: true });
+    const stoArr = mergeStockOpnameRows(stoRows);
     if (stoArr.length > 0) return { items: stoArr };
     try {
       const { data: leg } = await supabase

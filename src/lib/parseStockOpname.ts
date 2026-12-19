@@ -12,6 +12,7 @@ import {
   StockOpnamePeriodSummary,
   STODifferenceStatus,
   STOMaterialType,
+  STOScope,
   ALL_SPINDO_GUDANGS,
 } from '@/types/warehouse';
 
@@ -159,9 +160,429 @@ export function classifySTOMaterial(
   return 'PIPE';
 }
 
+export function isSubcontSTOItem(
+  item: Pick<StockOpnameItem, 'isSubcont' | 'plant' | 'gudang'>
+): boolean {
+  if (item.isSubcont) return true;
+  if (String(item.plant || '').toUpperCase().trim() === 'SUBCONT') return true;
+  return /^subcont\b/i.test(String(item.gudang || '').trim());
+}
+
 export function isCoilOrStripSTOItem(item: Pick<StockOpnameItem, 'materialType' | 'material' | 'materialDescription' | 'sloc'>): boolean {
   const type = item.materialType ?? classifySTOMaterial(item.material, item.materialDescription, item.sloc);
   return type === 'COIL' || type === 'STRIP';
+}
+
+function formatSubcontGudang(subcontName: string): string {
+  return /^subcont\b/i.test(subcontName) ? subcontName : `Subcont - ${subcontName}`;
+}
+
+export function matchesStoScopes(
+  item: Pick<StockOpnameItem, 'isSubcont' | 'plant' | 'gudang' | 'materialType' | 'material' | 'materialDescription' | 'sloc'>,
+  scopes: STOScope[]
+): boolean {
+  if (!scopes || scopes.length === 0 || scopes.includes('all')) return true;
+  const isSub = isSubcontSTOItem(item);
+  const isCS = isCoilOrStripSTOItem(item);
+  for (const scope of scopes) {
+    if (scope === 'main' && !isSub) return true;
+    if (scope === 'subcont' && isSub) return true;
+    if (scope === 'subcont_coil' && isSub && isCS) return true;
+    if (scope === 'subcont_pipe' && isSub && !isCS) return true;
+  }
+  return false;
+}
+
+function isSubcontHeaderRow(headers: string[]): boolean {
+  const joined = headers.join(' ');
+  return (
+    joined.includes('subcont') &&
+    (joined.includes('pack list') ||
+      joined.includes('pcs sap') ||
+      joined.includes('kg sap') ||
+      joined.includes('coil manufacture'))
+  );
+}
+
+function isSubcontPipeHeaderRow(headers: string[]): boolean {
+  const joined = headers.join(' ');
+  return (
+    joined.includes('subcont') &&
+    (joined.includes('pcs lt') ||
+      joined.includes('qty wip lt') ||
+      joined.includes('konversi ke lt') ||
+      (joined.includes('kode material') && joined.includes('pjg st')))
+  );
+}
+
+function parseKeteranganDiff(rawVal: unknown, fallbackDiff: number): number {
+  const s = String(rawVal ?? '').trim();
+  const u = s.toUpperCase();
+  if (!u || u === '-' || u === '0' || u.includes('OK') || u.includes('SESUAI') || u.includes('MATCH') || u.includes('COCOK')) {
+    return 0;
+  }
+  if (/\d/.test(s)) {
+    return parseSapNumber(s);
+  }
+  return fallbackDiff;
+}
+
+/**
+ * Parser file spreadsheet STO Subcont (Coil & Strip)
+ * Format kolom:
+ * NO | COIL MANUFACTURE | MATERIAL NUMBER | KODE MATERIAL | SPEC | TEBAL | LEBAR | BATCH | PACK LIST | PCS SAP | KG SAP | Actual | Subcont
+ */
+export function parseStockOpnameSubcontFile(rawRows: unknown[][]): StockOpnameItem[] {
+  if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
+
+  let headerIndex = -1;
+  let headers: string[] = [];
+  for (let i = 0; i < Math.min(rawRows.length, 20); i++) {
+    const row = rawRows[i];
+    if (!Array.isArray(row)) continue;
+    const norm = row.map((c) => String(c || '').toLowerCase().trim());
+    if (isSubcontHeaderRow(norm)) {
+      headerIndex = i;
+      headers = norm;
+      break;
+    }
+  }
+
+  let colNo = -1;
+  let colManuf = -1;
+  let colMaterialNum = -1;
+  let colKodeMat = -1;
+  let colSpec = -1;
+  let colTebal = -1;
+  let colLebar = -1;
+  let colBatch = -1;
+  let colPackList = -1;
+  let colPcsSap = -1;
+  let colKgSap = -1;
+  let colActual = -1;
+  let colSubcont = -1;
+
+  headers.forEach((h, idx) => {
+    if (!h) return;
+    if (h === 'no' || h === 'no.') colNo = idx;
+    else if (h.includes('manufactur') || h.includes('mill')) colManuf = idx;
+    else if (h.includes('material number') || h.includes('material no') || h === 'matnr') colMaterialNum = idx;
+    else if (h.includes('kode material') || h.includes('kode mat')) colKodeMat = idx;
+    else if (h.includes('spec')) colSpec = idx;
+    else if (h.includes('tebal') || h.includes('thick')) colTebal = idx;
+    else if (h.includes('lebar') || h.includes('width')) colLebar = idx;
+    else if (h.includes('batch') || h.includes('lot')) colBatch = idx;
+    else if (h.includes('pack list') || h.includes('packing list') || h.includes('packlist')) colPackList = idx;
+    else if (h.includes('pcs sap') || h.includes('qty sap') || h.includes('sap pcs')) colPcsSap = idx;
+    else if (h.includes('kg sap') || h.includes('berat sap') || h.includes('sap kg')) colKgSap = idx;
+    else if (h.includes('actual') || h.includes('aktual') || h.includes('fisik')) colActual = idx;
+    else if (h.includes('subcont') || h.includes('vendor')) colSubcont = idx;
+  });
+
+  // Fallback indeks posisi standar sesuai template STO Subcont (0..12)
+  const idxNo = colNo >= 0 ? colNo : 0;
+  const idxManuf = colManuf >= 0 ? colManuf : 1;
+  const idxMaterialNum = colMaterialNum >= 0 ? colMaterialNum : 2;
+  const idxKodeMat = colKodeMat >= 0 ? colKodeMat : 3;
+  const idxSpec = colSpec >= 0 ? colSpec : 4;
+  const idxTebal = colTebal >= 0 ? colTebal : 5;
+  const idxLebar = colLebar >= 0 ? colLebar : 6;
+  const idxBatch = colBatch >= 0 ? colBatch : 7;
+  const idxPackList = colPackList >= 0 ? colPackList : 8;
+  const idxPcsSap = colPcsSap >= 0 ? colPcsSap : 9;
+  const idxKgSap = colKgSap >= 0 ? colKgSap : 10;
+  const idxActual = colActual >= 0 ? colActual : 11;
+  const idxSubcont = colSubcont >= 0 ? colSubcont : 12;
+
+  const dataRows = headerIndex >= 0 ? rawRows.slice(headerIndex + 1) : rawRows;
+  const result: StockOpnameItem[] = [];
+
+  for (let i = 0; i < dataRows.length; i++) {
+    const r = dataRows[i];
+    if (!Array.isArray(r) || r.length < 5) continue;
+
+    const cellVal = (idx: number): string =>
+      r[idx] !== null && r[idx] !== undefined ? String(r[idx]).trim() : '';
+
+    const rawMaterial = cellVal(idxMaterialNum) || cellVal(idxKodeMat);
+    const rawBatch = cellVal(idxBatch);
+    const rawNo = cellVal(idxNo).toLowerCase();
+
+    if (!rawMaterial && !rawBatch) continue;
+    const lowerMat = rawMaterial.toLowerCase();
+    if (
+      lowerMat === 'material number' ||
+      lowerMat === 'kode material' ||
+      lowerMat === 'material' ||
+      lowerMat.startsWith('total') ||
+      lowerMat.startsWith('grand total') ||
+      rawNo.startsWith('total') ||
+      rawNo.startsWith('grand total')
+    ) {
+      continue;
+    }
+
+    const manuf = cellVal(idxManuf);
+    const spec = cellVal(idxSpec);
+    const tebal = parseSapWeight(r[idxTebal]);
+    const lebar = parseSapWeight(r[idxLebar]);
+    const packList = cellVal(idxPackList);
+    const rawSubcont = cellVal(idxSubcont);
+    const subcontName = rawSubcont || 'Subcont';
+    const gudang = formatSubcontGudang(subcontName);
+    const sloc = subcontName.toUpperCase().replace(/\s+/g, ' ');
+
+    const sapInitialQty = parseSapNumber(r[idxPcsSap]);
+    const kgSap = parseSapWeight(r[idxKgSap]);
+    const qtySTO = parseSapNumber(r[idxActual]);
+
+    const sapFinalQty = sapInitialQty;
+    const actualFinalQty = qtySTO;
+    const differencesQty = qtySTO - sapInitialQty;
+    const differencesFinalQty = actualFinalQty - sapFinalQty;
+
+    // Hitung berat aktual & selisih berdasarkan KG SAP per roll (selaras dengan konvensi SAP: kgDifference = SAP - Actual)
+    const unitWeightKg = sapInitialQty > 0 && kgSap > 0 ? kgSap / sapInitialQty : (kgSap > 0 ? kgSap : 0);
+    const kgSTO = qtySTO * unitWeightKg;
+    const kgDifference = kgSap - kgSTO;
+
+    let status: STODifferenceStatus = 'SESUAI';
+    let diffSign = '(0)';
+    if (differencesFinalQty < 0) {
+      status = 'SELISIH_MINUS';
+      diffSign = '(-)';
+    } else if (differencesFinalQty > 0) {
+      status = 'SELISIH_PLUS';
+      diffSign = '(+)';
+    }
+
+    let kgDiffFinal = differencesFinalQty === 0 ? 0 : kgSTO - kgSap;
+    if (differencesFinalQty < 0 && kgDiffFinal > 0) kgDiffFinal = -kgDiffFinal;
+    else if (differencesFinalQty > 0 && kgDiffFinal < 0) kgDiffFinal = Math.abs(kgDiffFinal);
+    const tonDiffFinal = kgDiffFinal / 1000;
+
+    const detectedType = classifySTOMaterial(rawMaterial, spec, sloc);
+    const materialType: STOMaterialType = detectedType === 'PIPE' ? 'COIL' : detectedType;
+    const desc = [spec, manuf].filter(Boolean).join(' - ') || `${materialType === 'STRIP' ? 'Strip' : 'Coil'} Subcont ${rawMaterial}`;
+    const ukuran = tebal > 0 || lebar > 0 ? `${tebal || '-'} x ${lebar || '-'}` : '-';
+
+    result.push({
+      id: `sto-sub-${sloc}-${rawMaterial}-${rawBatch}-${i}`,
+      labelId: packList || cellVal(idxNo) || `SUB-${i + 1}`,
+      plant: 'SUBCONT',
+      sloc,
+      gudang,
+      material: rawMaterial.toUpperCase(),
+      materialDescription: desc,
+      materialType,
+      isSubcont: true,
+      subcontName,
+      ukuran,
+      batch: rawBatch.toUpperCase(),
+      sapInitialQty,
+      uom: 'Roll',
+      qtySTO,
+      kgSTO,
+      additionalSTO: 0,
+      kgAdditionalSTO: 0,
+      kgDifference,
+      differencesQty,
+      qtyIn: 0,
+      kgIn: 0,
+      qtyOut: 0,
+      kgOut: 0,
+      sapFinalQty,
+      actualFinalQty,
+      differencesFinalQty,
+      diffSign,
+      kgDiffFinal,
+      tonDiffFinal,
+      status,
+      remarks: `Subcont: ${subcontName}`,
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Parser file spreadsheet STO Pipa Subcont (satuan utama LT, status & selisih mengikuti kolom Keterangan)
+ * Format kolom (0..15):
+ * KODE MATERIAL | DIA | TEBAL | PANJANG | PJG ST | CUT/PCS | PO | PCS LT | KG | PCS ST | QTY WIP LT | QTY ST | QTY FG ST Konversi Ke LT | TOTAL | Keterangan | Subcont
+ */
+export function parseStockOpnameSubcontPipeFile(rawRows: unknown[][]): StockOpnameItem[] {
+  if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
+
+  let headerIndex = -1;
+  let headers: string[] = [];
+  for (let i = 0; i < Math.min(rawRows.length, 20); i++) {
+    const row = rawRows[i];
+    if (!Array.isArray(row)) continue;
+    const norm = row.map((c) => String(c || '').toLowerCase().trim());
+    if (isSubcontPipeHeaderRow(norm)) {
+      headerIndex = i;
+      headers = norm;
+      break;
+    }
+  }
+
+  let colMaterial = -1;
+  let colDia = -1;
+  let colTebal = -1;
+  let colPanjang = -1;
+  let colPo = -1;
+  let colPcsLt = -1;
+  let colKg = -1;
+  let colPcsSt = -1;
+  let colWipLt = -1;
+  let colQtySt = -1;
+  let colKonvLt = -1;
+  let colTotal = -1;
+  let colKet = -1;
+  let colSubcont = -1;
+
+  headers.forEach((h, idx) => {
+    if (!h) return;
+    if (h.includes('kode material') || h.includes('material')) colMaterial = idx;
+    else if (h === 'dia' || h.includes('diam')) colDia = idx;
+    else if (h.includes('tebal') || h.includes('thick')) colTebal = idx;
+    else if (h === 'panjang' || h === 'length') colPanjang = idx;
+    else if (h === 'po' || h.includes('purchase')) colPo = idx;
+    else if (h.includes('pcs lt')) colPcsLt = idx;
+    else if (h === 'kg' || h.includes('berat')) colKg = idx;
+    else if (h.includes('pcs st')) colPcsSt = idx;
+    else if (h.includes('wip lt')) colWipLt = idx;
+    else if (h === 'qty st') colQtySt = idx;
+    else if (h.includes('konversi')) colKonvLt = idx;
+    else if (h === 'total' || h.includes('total lt')) colTotal = idx;
+    else if (h.includes('keterangan') || h.includes('remark') || h.includes('status')) colKet = idx;
+    else if (h.includes('subcont') || h.includes('vendor')) colSubcont = idx;
+  });
+
+  // Fallback indeks posisi standar sesuai template STO Pipa Subcont (0..15)
+  const idxMaterial = colMaterial >= 0 ? colMaterial : 0;
+  const idxDia = colDia >= 0 ? colDia : 1;
+  const idxTebal = colTebal >= 0 ? colTebal : 2;
+  const idxPanjang = colPanjang >= 0 ? colPanjang : 3;
+  const idxPo = colPo >= 0 ? colPo : 6;
+  const idxPcsLt = colPcsLt >= 0 ? colPcsLt : 7;
+  const idxKg = colKg >= 0 ? colKg : 8;
+  const idxPcsSt = colPcsSt >= 0 ? colPcsSt : 9;
+  const idxWipLt = colWipLt >= 0 ? colWipLt : 10;
+  const idxQtySt = colQtySt >= 0 ? colQtySt : 11;
+  const idxKonvLt = colKonvLt >= 0 ? colKonvLt : 12;
+  const idxTotal = colTotal >= 0 ? colTotal : 13;
+  const idxKet = colKet >= 0 ? colKet : 14;
+  const idxSubcont = colSubcont >= 0 ? colSubcont : 15;
+
+  const dataRows = headerIndex >= 0 ? rawRows.slice(headerIndex + 1) : rawRows;
+  const result: StockOpnameItem[] = [];
+
+  for (let i = 0; i < dataRows.length; i++) {
+    const r = dataRows[i];
+    if (!Array.isArray(r) || r.length < 8) continue;
+
+    const cellVal = (idx: number): string =>
+      r[idx] !== null && r[idx] !== undefined ? String(r[idx]).trim() : '';
+
+    const rawMaterial = cellVal(idxMaterial);
+    if (!rawMaterial) continue;
+    const lowerMat = rawMaterial.toLowerCase();
+    if (
+      lowerMat === 'kode material' ||
+      lowerMat === 'material' ||
+      lowerMat.startsWith('total') ||
+      lowerMat.startsWith('grand total')
+    ) {
+      continue;
+    }
+
+    const rawDia = cellVal(idxDia);
+    const rawTebal = cellVal(idxTebal);
+    const rawPanjang = cellVal(idxPanjang);
+    const cleanPanjang = rawPanjang ? String(parseInt(rawPanjang, 10) || rawPanjang) : '';
+    const rawPo = cellVal(idxPo);
+    const rawKet = cellVal(idxKet);
+    const rawSubcont = cellVal(idxSubcont);
+    const subcontName = rawSubcont || 'Subcont';
+    const gudang = formatSubcontGudang(subcontName);
+    const sloc = subcontName.toUpperCase().replace(/\s+/g, ' ');
+
+    const sapInitialQty = parseSapWeight(r[idxPcsLt]);
+    const kgSap = parseSapWeight(r[idxKg]);
+    const qtySTO = parseSapWeight(r[idxTotal]);
+    const pcsSt = parseSapNumber(r[idxPcsSt]);
+    const wipLt = parseSapWeight(r[idxWipLt]);
+    const qtySt = parseSapNumber(r[idxQtySt]);
+    const konvLt = parseSapWeight(r[idxKonvLt]);
+
+    const sapFinalQty = sapInitialQty;
+    const actualFinalQty = qtySTO;
+    const rawDiff = actualFinalQty - sapFinalQty;
+    // Sesuai kesepakatan bisnis: status & selisih mengikuti kolom Keterangan ("OK" = 0, "-1" = -1 LT, dst.)
+    const differencesFinalQty = parseKeteranganDiff(r[idxKet], rawDiff);
+    const differencesQty = differencesFinalQty;
+
+    let status: STODifferenceStatus = 'SESUAI';
+    let diffSign = '(0)';
+    if (differencesFinalQty < 0) {
+      status = 'SELISIH_MINUS';
+      diffSign = '(-)';
+    } else if (differencesFinalQty > 0) {
+      status = 'SELISIH_PLUS';
+      diffSign = '(+)';
+    }
+
+    const unitWeightKg = sapInitialQty > 0 && kgSap > 0 ? kgSap / sapInitialQty : 0;
+    const kgDiffFinal = differencesFinalQty === 0 ? 0 : differencesFinalQty * unitWeightKg;
+    // Konvensi SAP: kgDifference = SAP - Actual sehingga getItemWeights menghitung sapTon - actualTon konsisten
+    const kgDifference = -kgDiffFinal;
+    const kgSTO = differencesFinalQty === 0 ? kgSap : Math.max(0, kgSap - kgDifference);
+    const tonDiffFinal = kgDiffFinal / 1000;
+
+    const dimParts = [rawDia.replace(',', '.'), rawTebal.replace(',', '.'), cleanPanjang].filter(Boolean);
+    const ukuran = dimParts.length > 0 ? dimParts.join(' x ') : '-';
+    const desc = `Pipa Subcont ${subcontName}${ukuran !== '-' ? ` (${ukuran})` : ''}`;
+    const poClean = rawPo && rawPo !== '-' ? rawPo.toUpperCase() : '-';
+
+    result.push({
+      id: `sto-subp-${sloc}-${rawMaterial}-${poClean}-${i}`,
+      labelId: poClean !== '-' ? poClean : `SUBP-${i + 1}`,
+      plant: 'SUBCONT',
+      sloc,
+      gudang,
+      material: rawMaterial.toUpperCase(),
+      materialDescription: desc,
+      materialType: 'PIPE',
+      isSubcont: true,
+      subcontName,
+      useExplicitDiff: true,
+      ukuran,
+      batch: poClean,
+      sapInitialQty,
+      uom: 'LT',
+      qtySTO,
+      kgSTO,
+      additionalSTO: 0,
+      kgAdditionalSTO: 0,
+      kgDifference,
+      differencesQty,
+      qtyIn: 0,
+      kgIn: 0,
+      qtyOut: 0,
+      kgOut: 0,
+      sapFinalQty,
+      actualFinalQty,
+      differencesFinalQty,
+      diffSign,
+      kgDiffFinal,
+      tonDiffFinal,
+      status,
+      remarks: `Keterangan: ${rawKet || '-'} | PO: ${poClean} | PCS ST: ${pcsSt} | WIP LT: ${wipLt} | ST: ${qtySt} | Konv LT: ${konvLt} | TOTAL: ${qtySTO}`,
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -228,6 +649,19 @@ export function extractPipeUkuran(material: string, desc?: string): string {
  */
 export function parseStockOpnameFile(rawRows: unknown[][]): StockOpnameItem[] {
   if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
+
+  // Auto-deteksi jika user mengunggah file format STO Subcont (Coil/Strip atau Pipa) ke slot STO utama
+  for (let i = 0; i < Math.min(rawRows.length, 20); i++) {
+    const row = rawRows[i];
+    if (!Array.isArray(row)) continue;
+    const norm = row.map((c) => String(c || '').toLowerCase().trim());
+    if (isSubcontPipeHeaderRow(norm)) {
+      return parseStockOpnameSubcontPipeFile(rawRows);
+    }
+    if (isSubcontHeaderRow(norm)) {
+      return parseStockOpnameSubcontFile(rawRows);
+    }
+  }
 
   // Cari baris header (biasanya baris 0 s/d 15)
   let headerIndex = -1;
@@ -540,7 +974,10 @@ export function getItemWeights(item: StockOpnameItem): {
 export function normalizeStockOpnameItem(item: StockOpnameItem): StockOpnameItem {
   const actualFinalQty = item.actualFinalQty !== undefined ? item.actualFinalQty : (item.qtySTO + item.additionalSTO);
   const sapFinalQty = item.sapFinalQty !== undefined ? item.sapFinalQty : item.sapInitialQty;
-  const differencesFinalQty = actualFinalQty - sapFinalQty;
+  const differencesFinalQty =
+    item.useExplicitDiff && item.differencesFinalQty !== undefined
+      ? item.differencesFinalQty
+      : actualFinalQty - sapFinalQty;
 
   let status: STODifferenceStatus = 'SESUAI';
   let diffSign = '(0)';
@@ -568,9 +1005,18 @@ export function normalizeStockOpnameItem(item: StockOpnameItem): StockOpnameItem
   }
 
   const tonDiffFinal = kgDiffFinal / 1000;
-  const materialType = item.materialType ?? classifySTOMaterial(item.material, item.materialDescription, item.sloc);
+  const isSubcont = isSubcontSTOItem(item);
+  const detectedType = item.materialType ?? classifySTOMaterial(item.material, item.materialDescription, item.sloc);
+  const materialType: STOMaterialType =
+    isSubcont && !item.materialType && item.uom !== 'LT' && detectedType === 'PIPE'
+      ? 'COIL'
+      : detectedType;
   const isCoilStrip = materialType === 'COIL' || materialType === 'STRIP';
-  const gudang = isCoilStrip ? normalizeSLocGudang(item.sloc, materialType) : item.gudang;
+  const gudang = isSubcont
+    ? item.gudang
+    : isCoilStrip
+    ? normalizeSLocGudang(item.sloc, materialType)
+    : item.gudang;
   const materialDescription =
     isCoilStrip && isSyntheticPipeDescription(item.materialDescription || '', item.material)
       ? `${materialType === 'COIL' ? 'Coil' : 'Strip'} Spindo ${item.material}`
@@ -586,6 +1032,7 @@ export function normalizeStockOpnameItem(item: StockOpnameItem): StockOpnameItem
     gudang,
     materialDescription,
     materialType,
+    isSubcont: isSubcont ? true : item.isSubcont,
     uom,
     ukuran,
     actualFinalQty,

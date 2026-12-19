@@ -16,7 +16,8 @@ import {
   NCProgressTransaction,
   WarehouseCapacityConfig,
   StockOpnameItem,
-  AuditSLocItem
+  AuditSLocItem,
+  STOScope,
 } from '../types/warehouse';
 import { MB51Dataset } from '../types/productivity';
 
@@ -35,6 +36,8 @@ export interface ParsedWarehouseState {
   incomingPackagingData?: IncomingPackagingItem[];
   ncProgressData?: NCProgressTransaction[];
   stoData?: StockOpnameItem[];
+  stoScope?: STOScope;
+  stoScopes?: STOScope[];
   auditSLocData?: AuditSLocItem[];
   productivityData?: MB51Dataset;
   customerBreakdown?: Record<string, Array<{ customer: string; qty: number; tonase: number }>>;

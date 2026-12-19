@@ -1117,42 +1117,18 @@ export async function POST(request: Request) {
       }
 
       if (isSupabaseConfigured && supabase) {
-        await supabase
-          .from('snapshots')
-          .upsert({ snapshot_key: snapshotKey, last_updated: nowStr }, { onConflict: 'snapshot_key' });
-
-        let mergedSto = items;
-        if (chunkIndex > 0) {
-          const { data: existingStoRow } = await supabase
-            .from('stock_opname')
-            .select('data_json')
-            .eq('snapshot_key', snapshotKey)
-            .maybeSingle();
-          const prev = parseJsonSafe<any[]>(existingStoRow?.data_json, []);
-          if (Array.isArray(prev) && prev.length > 0) {
-            mergedSto = [...prev, ...items];
-          }
+        if (chunkIndex === 0) {
+          await supabase
+            .from('snapshots')
+            .upsert({ snapshot_key: snapshotKey, last_updated: nowStr }, { onConflict: 'snapshot_key' });
+          await supabase.from('stock_opname').delete().eq('snapshot_key', snapshotKey);
         }
 
-        await supabase.from('stock_opname').delete().eq('snapshot_key', snapshotKey);
-        if (mergedSto.length > 0) {
+        if (items.length > 0) {
           const { error: stoErr } = await supabase
             .from('stock_opname')
-            .insert([{ snapshot_key: snapshotKey, data_json: mergedSto }]);
+            .insert([{ snapshot_key: snapshotKey, data_json: items }]);
           if (stoErr) throw stoErr;
-        }
-
-        if (mergedSto.length < 5000) {
-          try {
-            await supabase
-              .from('warehouse_snapshots')
-              .upsert(
-                { snapshot_key: snapshotKey, last_updated: nowStr, sto_data: mergedSto },
-                { onConflict: 'snapshot_key' }
-              );
-          } catch (legStoErr) {
-            console.warn('Supabase legacy sto restore warning:', legStoErr);
-          }
         }
       }
 

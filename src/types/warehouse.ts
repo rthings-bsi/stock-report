@@ -438,15 +438,20 @@ export type STOMaterialType = 'PIPE' | 'COIL' | 'STRIP';
 
 export type STOMaterialCategoryFilter = 'ALL' | 'PIPE' | 'COIL_STRIP';
 
+export type STOScope = 'main' | 'subcont' | 'subcont_coil' | 'subcont_pipe' | 'all';
+
 export interface StockOpnameItem {
   id: string;
   labelId: string;
   plant: string;
   sloc: string;
-  gudang: string;               // Hasil normalisasi SLoc: Gd.01 - Gd.14
+  gudang: string;               // Hasil normalisasi SLoc: Gd.01 - Gd.14 atau Subcont - <Nama>
   material: string;
   materialDescription?: string;
   materialType?: STOMaterialType; // Klasifikasi otomatis: Pipa / Coil / Strip
+  isSubcont?: boolean;            // Penanda data STO dari lokasi Subcont
+  subcontName?: string;           // Nama lokasi/vendor Subcont (mis. Afro, RKP, CSG)
+  useExplicitDiff?: boolean;      // True jika selisih diambil eksplisit dari kolom Keterangan (mis. STO Pipa Subcont)
   ukuran?: string;              // Ekstraksi dimensi pipa (tebal, dia, panjang)
   batch: string;
   sapInitialQty: number;        // Stock SAP awal (kolom SAP awal)
