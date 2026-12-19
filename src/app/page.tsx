@@ -124,6 +124,54 @@ const VALID_TABS = [
 
 type TabType = (typeof VALID_TABS)[number];
 
+const STO_CHUNK_SIZE = 1000;
+
+async function postStoDataChunked(params: {
+  snapshotKey: string;
+  lastUpdated: string;
+  targetDate?: string;
+  stoData: StockOpnameItem[];
+  onProgress?: (status: string) => void;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { snapshotKey, lastUpdated, targetDate, stoData, onProgress } = params;
+  const totalChunks = Math.ceil(stoData.length / STO_CHUNK_SIZE);
+  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    onProgress?.(
+      totalChunks > 1
+        ? `Menyimpan data Stock Opname (${chunkIndex + 1}/${totalChunks})...`
+        : 'Menyimpan data Stock Opname (STO)...'
+    );
+    const chunk = stoData.slice(
+      chunkIndex * STO_CHUNK_SIZE,
+      (chunkIndex + 1) * STO_CHUNK_SIZE
+    );
+    const stoRes = await fetch('/api/warehouse?module=sto', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        snapshotKey,
+        lastUpdated,
+        targetDate,
+        chunkIndex,
+        totalChunks,
+        stoData: chunk,
+      }),
+    });
+    const stoJson = await stoRes.json().catch(() => null);
+    if (!stoRes.ok || !stoJson?.success) {
+      const errText = stoJson?.error || `HTTP ${stoRes.status}`;
+      return {
+        ok: false,
+        error:
+          totalChunks > 1
+            ? `${errText} (bagian ${chunkIndex + 1}/${totalChunks})`
+            : errText,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export default function Home() {
   // Master Capacity Configuration State
   const [capacityConfig, setCapacityConfig] = useState<WarehouseCapacityConfig>({
@@ -838,15 +886,14 @@ export default function Home() {
 
       if (stoData.length > 0) {
         try {
-          await fetch('/api/warehouse?module=sto', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              snapshotKey: selectedSnapshotKey || `snap_${new Date().toISOString().slice(0, 10)}`,
-              lastUpdated: currentState.lastUpdated,
-              stoData,
-            }),
+          const res = await postStoDataChunked({
+            snapshotKey: selectedSnapshotKey || `snap_${new Date().toISOString().slice(0, 10)}`,
+            lastUpdated: currentState.lastUpdated,
+            stoData,
           });
+          if (!res.ok) {
+            console.warn('Failed to persist STO module on manual save:', res.error);
+          }
         } catch (stoErr) {
           console.warn('Failed to persist STO module on manual save:', stoErr);
         }
@@ -1125,20 +1172,15 @@ export default function Home() {
 
       // Tahap 2: Modul terpisah berukuran besar (STO, Audit SLoc, dan Progres NC per chunk)
       if (hasSTO && newState.stoData && newState.stoData.length > 0) {
-        onProgress?.('Menyimpan data Stock Opname (STO)...');
-        const stoRes = await fetch('/api/warehouse?module=sto', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            snapshotKey,
-            lastUpdated: nowStr,
-            targetDate: newState.targetDate,
-            stoData: newState.stoData,
-          }),
+        const stoSave = await postStoDataChunked({
+          snapshotKey,
+          lastUpdated: nowStr,
+          targetDate: newState.targetDate,
+          stoData: newState.stoData,
+          onProgress,
         });
-        const stoJson = await stoRes.json().catch(() => null);
-        if (!stoRes.ok || !stoJson?.success) {
-          syncErrors.push(`Gagal menyimpan data STO: ${stoJson?.error || `HTTP ${stoRes.status}`}`);
+        if (!stoSave.ok) {
+          syncErrors.push(`Gagal menyimpan data STO: ${stoSave.error}`);
         }
       }
 
@@ -2326,19 +2368,14 @@ export default function Home() {
                       uploadedCategories: ['sto'],
                     };
 
-                    // Simpan ke database server modul STO
-                    const res = await fetch('/api/warehouse?module=sto', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        snapshotKey: selectedSnapshotKey,
-                        lastUpdated,
-                        stoData: newData,
-                      }),
+                    // Simpan ke database server modul STO (chunked agar aman dari limit payload 4.5MB Vercel)
+                    const stoSave = await postStoDataChunked({
+                      snapshotKey: selectedSnapshotKey,
+                      lastUpdated,
+                      stoData: newData,
                     });
-                    const resJson = await res.json().catch(() => null);
-                    if (!res.ok || !resJson?.success) {
-                      console.error('Server save error for STO update:', resJson);
+                    if (!stoSave.ok) {
+                      console.error('Server save error for STO update:', stoSave.error);
                     }
 
                     // Cache ke LocalStorage secara terpisah (aman dari QuotaExceededError)

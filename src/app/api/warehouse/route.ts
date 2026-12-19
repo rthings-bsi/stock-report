@@ -860,12 +860,26 @@ export async function POST(request: Request) {
 
       const dateKey = body.snapshotKey || `snap_${new Date().toISOString().slice(0, 10)}`;
       const nowStr = body.lastUpdated || new Date().toLocaleString('id-ID');
+      const chunkIndex = Number(body.chunkIndex) || 0;
+      const totalChunks = Math.max(1, Number(body.totalChunks) || 1);
+      const isLastChunk = chunkIndex >= totalChunks - 1;
       const stoList = Array.isArray(body.stoData) ? body.stoData : [];
 
       if (stoList.length > 0) {
+        let sqliteOk = false;
         const db = getLocalDb();
         if (db) {
           try {
+            let mergedLocal = stoList;
+            if (chunkIndex > 0) {
+              const cur = db
+                .prepare('SELECT sto_data FROM warehouse_snapshots WHERE snapshot_key = ? LIMIT 1')
+                .get(dateKey) as { sto_data?: string } | undefined;
+              const prev = cur?.sto_data ? parseJsonSafe(cur.sto_data, []) : [];
+              if (Array.isArray(prev) && prev.length > 0) {
+                mergedLocal = [...prev, ...stoList];
+              }
+            }
             db.prepare(`
               INSERT INTO warehouse_snapshots (
                 snapshot_key, last_updated, sto_data,
@@ -875,28 +889,88 @@ export async function POST(request: Request) {
               ON CONFLICT(snapshot_key) DO UPDATE SET
                 sto_data = excluded.sto_data,
                 last_updated = excluded.last_updated
-            `).run(dateKey, nowStr, JSON.stringify(stoList));
+            `).run(dateKey, nowStr, JSON.stringify(mergedLocal));
+            sqliteOk = true;
           } catch (e) {
             console.warn('SQLite STO module save warning:', e);
           }
         }
 
+        let supaOk = false;
         if (isSupabaseConfigured && supabase) {
           try {
-            await supabase.from('snapshots').upsert({ snapshot_key: dateKey, last_updated: nowStr }, { onConflict: 'snapshot_key' });
-            await supabase.from('stock_opname').delete().eq('snapshot_key', dateKey);
-            await supabase.from('stock_opname').insert([{ snapshot_key: dateKey, data_json: stoList }]);
-            await supabase.from('warehouse_snapshots').upsert({
-              snapshot_key: dateKey,
-              last_updated: nowStr,
-              sto_data: stoList,
-            }, { onConflict: 'snapshot_key' });
+            const { error: snapErr } = await supabase
+              .from('snapshots')
+              .upsert({ snapshot_key: dateKey, last_updated: nowStr }, { onConflict: 'snapshot_key' });
+            if (snapErr) throw snapErr;
+
+            let mergedSto = stoList;
+            let existingId: number | string | null = null;
+            if (chunkIndex > 0) {
+              const { data: existingStoRow, error: fetchErr } = await supabase
+                .from('stock_opname')
+                .select('id, data_json')
+                .eq('snapshot_key', dateKey)
+                .limit(1)
+                .maybeSingle();
+              if (fetchErr) throw fetchErr;
+              if (existingStoRow) {
+                existingId = existingStoRow.id ?? null;
+                const prev = parseJsonSafe(existingStoRow.data_json, []);
+                if (Array.isArray(prev) && prev.length > 0) {
+                  mergedSto = [...prev, ...stoList];
+                }
+              }
+            }
+
+            if (chunkIndex > 0 && existingId !== null) {
+              const { error: updErr } = await supabase
+                .from('stock_opname')
+                .update({ data_json: mergedSto })
+                .eq('id', existingId);
+              if (updErr) throw updErr;
+            } else {
+              const { error: delErr } = await supabase
+                .from('stock_opname')
+                .delete()
+                .eq('snapshot_key', dateKey);
+              if (delErr) throw delErr;
+              const { error: insErr } = await supabase
+                .from('stock_opname')
+                .insert([{ snapshot_key: dateKey, data_json: mergedSto }]);
+              if (insErr) throw insErr;
+            }
+
+            if (isLastChunk && mergedSto.length < 5000) {
+              const { error: legErr } = await supabase
+                .from('warehouse_snapshots')
+                .upsert(
+                  { snapshot_key: dateKey, last_updated: nowStr, sto_data: mergedSto },
+                  { onConflict: 'snapshot_key' }
+                );
+              if (legErr) {
+                console.warn('Supabase legacy STO mirror warning:', legErr);
+              }
+            }
+            supaOk = true;
           } catch (supaErr) {
-            console.warn('Supabase STO module save warning:', supaErr);
+            console.error('Supabase STO module save error:', supaErr);
           }
         }
+
+        if (!sqliteOk && !supaOk && isSupabaseConfigured) {
+          return NextResponse.json(
+            { success: false, error: 'Gagal menyimpan data STO ke database.' },
+            { status: 500 }
+          );
+        }
       }
-      return NextResponse.json({ success: true, message: 'STO data saved successfully' });
+      return NextResponse.json({
+        success: true,
+        message: 'STO chunk saved successfully',
+        count: stoList.length,
+        chunkIndex,
+      });
     }
 
     // Handler simpan modul Audit SLoc secara terpisah agar tidak kena limit payload Vercel
