@@ -3,6 +3,7 @@ import { supabase, isSupabaseConfigured } from '../../../lib/supabase';
 import {
   getNormalizedSnapshotsListFromSupabase,
   getNormalizedSnapshotFromSupabase,
+  fetchLatestLooItemsFromSupabase,
   saveNormalizedSnapshotToSupabase,
   saveNormalizedNcProgressChunkToSupabase,
   deleteNormalizedSnapshotFromSupabase,
@@ -10,6 +11,11 @@ import {
   mergeStockOpnameRows,
 } from '../../../lib/supabaseNormalized';
 import { calculateSTOPeriodSummary, matchesStoScopes } from '../../../lib/parseStockOpname';
+import {
+  getCachedStoHistory,
+  invalidateStoHistoryCache,
+  upsertStoHistoryCacheEntry,
+} from '../../../lib/stoHistoryServerCache';
 import { STOScope } from '@/types/warehouse';
 import { calculateAuditSLocPeriodSummary } from '../../../lib/parseAuditSLoc';
 import { sanitizeMaterialCodeItems } from '../../../lib/materialCode';
@@ -234,93 +240,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: true, stoData: [], data: [] });
     }
 
-    // Handler riwayat komparasi STO per periode (snapshot)
+    // Handler riwayat komparasi STO per periode (snapshot) — baca dari materialized cache
     if (stoHistory) {
-      const periods: any[] = [];
       const db = getLocalDb();
-      if (db) {
-        try {
-          const rows = db.prepare(`
-            SELECT snapshot_key, last_updated, sto_data
-            FROM warehouse_snapshots
-            WHERE sto_data IS NOT NULL AND length(sto_data) > 10
-            ORDER BY snapshot_key ASC
-          `).all();
-          if (rows && rows.length > 0) {
-            for (const r of rows) {
-              const items = parseJsonSafe(r.sto_data, []);
-              if (Array.isArray(items) && items.length > 0) {
-                periods.push(calculateSTOPeriodSummary(items, r.snapshot_key, r.last_updated));
-              }
-            }
-          }
-        } catch (e) {
-          console.warn('SQLite sto_history failed:', e);
-        }
-      }
-
-      if (periods.length === 0 && isSupabaseConfigured && supabase) {
-        try {
-          const { data: keyRows, error: keyErr } = await supabase
-            .from('stock_opname')
-            .select('snapshot_key')
-            .order('snapshot_key', { ascending: false })
-            .limit(200);
-          if (!keyErr && keyRows && keyRows.length > 0) {
-            const uniqueKeys: string[] = [];
-            const seen = new Set<string>();
-            for (const kr of keyRows) {
-              const sk = kr.snapshot_key;
-              if (sk && !seen.has(sk)) {
-                seen.add(sk);
-                uniqueKeys.push(sk);
-                if (uniqueKeys.length >= 12) break;
-              }
-            }
-            if (uniqueKeys.length > 0) {
-              const { data: normRows, error: normErr } = await supabase
-                .from('stock_opname')
-                .select('id, snapshot_key, data_json')
-                .in('snapshot_key', uniqueKeys)
-                .order('id', { ascending: true });
-              if (!normErr && normRows && normRows.length > 0) {
-                const grouped = new Map<string, Array<{ data_json?: unknown }>>();
-                for (const r of normRows) {
-                  const arr = grouped.get(r.snapshot_key) || [];
-                  arr.push(r);
-                  grouped.set(r.snapshot_key, arr);
-                }
-                for (const sk of [...uniqueKeys].reverse()) {
-                  const items = mergeStockOpnameRows(grouped.get(sk));
-                  if (items.length > 0) {
-                    periods.push(calculateSTOPeriodSummary(items, sk, ''));
-                  }
-                }
-              }
-            }
-          }
-
-          if (periods.length === 0) {
-            const { data: rows, error: supaErr } = await supabase
-              .from('warehouse_snapshots')
-              .select('snapshot_key, last_updated, sto_data')
-              .not('sto_data', 'is', null)
-              .order('snapshot_key', { ascending: false })
-              .limit(12);
-            if (!supaErr && rows) {
-              for (const r of [...rows].reverse()) {
-                const items = parseJsonSafe(r.sto_data, []);
-                if (Array.isArray(items) && items.length > 0) {
-                  periods.push(calculateSTOPeriodSummary(items, r.snapshot_key, r.last_updated));
-                }
-              }
-            }
-          }
-        } catch (supaEx) {
-          console.warn('Supabase sto_history error:', supaEx);
-        }
-      }
-
+      const periods = await getCachedStoHistory(db, isSupabaseConfigured ? supabase : null);
       return NextResponse.json({ success: true, periods });
     }
 
@@ -1009,6 +932,18 @@ export async function POST(request: Request) {
             { status: 500 }
           );
         }
+
+        const totalChunks = Number(body.totalChunks) || 1;
+        const activeSupabase = isSupabaseConfigured ? supabase : null;
+        if (chunkIndex === 0 && totalChunks === 1 && isFullStoReplace) {
+          await upsertStoHistoryCacheEntry(
+            db,
+            activeSupabase,
+            calculateSTOPeriodSummary(stoList, dateKey, nowStr)
+          );
+        } else if (chunkIndex === 0 || chunkIndex === totalChunks - 1) {
+          await invalidateStoHistoryCache(db, activeSupabase, [dateKey]);
+        }
       }
       return NextResponse.json({
         success: true,
@@ -1334,154 +1269,6 @@ export async function POST(request: Request) {
       }
     }
 
-    // Fallback baca data referensi dari Supabase jika SQLite kosong / parsial (terutama di Vercel/Cloud deploy)
-    const needsCloudFallback =
-      !hasRealPipe(prevPipe) ||
-      !hasArray(prevFastSlow) ||
-      !hasRealCoil(prevCoil) ||
-      !hasArray(prevNcWh) ||
-      !hasArray(prevNcItems) ||
-      !hasArray(prevLooST) ||
-      !hasArray(prevLooLT) ||
-      !hasArray(prevUnfifo) ||
-      !hasArray(prevUnfifoCoil) ||
-      !hasArray(prevUnfifoPipe) ||
-      !hasArray(prevDamagedPkg) ||
-      !hasArray(prevNcProgress) ||
-      !hasArray(prevStoData) ||
-      !hasArray(prevAuditSLocData) ||
-      !hasObject(prevCustBreakdown);
-
-    if (needsCloudFallback && isSupabaseConfigured && supabase) {
-      try {
-        let cloudRef: any = null;
-        try {
-          cloudRef = await getNormalizedSnapshotFromSupabase(supabase, dateKey);
-          if (!cloudRef) {
-            cloudRef = await getNormalizedSnapshotFromSupabase(supabase, 'latest');
-          }
-        } catch {
-          // Fallback legacy table
-        }
-
-        if (cloudRef) {
-          if (!hasRealPipe(prevPipe)) prevPipe = cloudRef.pipeCapacities || [];
-          if (!hasArray(prevFastSlow)) prevFastSlow = cloudRef.fastSlowData || [];
-          if (!hasRealCoil(prevCoil)) prevCoil = cloudRef.coilStripData || [];
-          if (!hasArray(prevNcWh)) prevNcWh = cloudRef.ncWarehouseData || [];
-          if (!hasArray(prevNcItems)) prevNcItems = cloudRef.ncItems || [];
-          if (!hasArray(prevLooST)) prevLooST = cloudRef.looSTData || [];
-          if (!hasArray(prevLooLT)) prevLooLT = cloudRef.looLTData || [];
-          if (!hasArray(prevUnfifo)) prevUnfifo = cloudRef.unfifoData || [];
-          if (!hasArray(prevUnfifoCoil)) prevUnfifoCoil = cloudRef.unfifoCoilData || [];
-          if (!hasArray(prevUnfifoPipe)) prevUnfifoPipe = cloudRef.unfifoPipeData || [];
-          if (!hasArray(prevDamagedPkg)) prevDamagedPkg = cloudRef.damagedPackagingData || [];
-          if (!hasArray(prevNcProgress)) prevNcProgress = cloudRef.ncProgressData || [];
-          if (!hasArray(prevStoData)) prevStoData = cloudRef.stoData || [];
-          if (!hasArray(prevAuditSLocData)) prevAuditSLocData = cloudRef.auditSLocData || [];
-          if (!hasObject(prevCustBreakdown)) prevCustBreakdown = cloudRef.customerBreakdown || {};
-        }
-
-        // Secondary fallback to legacy warehouse_snapshots if any module is still missing
-        const stillMissing =
-          !hasRealPipe(prevPipe) ||
-          !hasArray(prevFastSlow) ||
-          !hasRealCoil(prevCoil) ||
-          !hasArray(prevNcWh) ||
-          !hasArray(prevNcItems) ||
-          !hasArray(prevLooST) ||
-          !hasArray(prevLooLT) ||
-          !hasArray(prevUnfifo) ||
-          !hasArray(prevUnfifoCoil) ||
-          !hasArray(prevUnfifoPipe) ||
-          !hasArray(prevDamagedPkg) ||
-          !hasArray(prevNcProgress) ||
-          !hasArray(prevStoData) ||
-          !hasArray(prevAuditSLocData) ||
-          !hasObject(prevCustBreakdown);
-
-        if (stillMissing) {
-          const { data: legacyRows } = await supabase
-            .from('warehouse_snapshots')
-            .select('*')
-            .like('snapshot_key', 'snap_%')
-            .order('snapshot_key', { ascending: false })
-            .limit(10);
-
-          if (legacyRows && legacyRows.length > 0) {
-            for (const sRow of legacyRows) {
-              if (!hasRealPipe(prevPipe)) {
-                const p = parseJsonSafe(sRow.pipe_capacities, []);
-                if (hasRealPipe(p)) prevPipe = p;
-              }
-              if (!hasArray(prevFastSlow)) {
-                const p = parseJsonSafe(sRow.fast_slow_data, []);
-                if (hasArray(p)) prevFastSlow = p;
-              }
-              if (!hasRealCoil(prevCoil)) {
-                const p = parseJsonSafe(sRow.coil_strip_data, []);
-                if (hasRealCoil(p)) prevCoil = p;
-              }
-              if (!hasArray(prevNcWh)) {
-                const p = parseJsonSafe(sRow.nc_warehouse_data, []);
-                if (hasArray(p)) prevNcWh = p;
-              }
-              if (!hasArray(prevNcItems)) {
-                const p = parseJsonSafe(sRow.nc_items, []);
-                if (hasArray(p)) prevNcItems = p;
-              }
-              if (!hasArray(prevLooST)) {
-                const p = parseJsonSafe(sRow.loo_st_data, []);
-                if (hasArray(p)) prevLooST = p;
-              }
-              if (!hasArray(prevLooLT)) {
-                const p = parseJsonSafe(sRow.loo_lt_data, []);
-                if (hasArray(p)) prevLooLT = p;
-              }
-              if (!hasArray(prevUnfifo)) {
-                const p = parseJsonSafe(sRow.unfifo_data, []);
-                if (hasArray(p)) prevUnfifo = p;
-              }
-              if (!hasArray(prevUnfifoCoil)) {
-                const p = parseJsonSafe(sRow.unfifo_coil_data, []);
-                if (hasArray(p)) prevUnfifoCoil = p;
-              }
-              if (!hasArray(prevUnfifoPipe)) {
-                const p = parseJsonSafe(sRow.unfifo_pipe_data, []);
-                if (hasArray(p)) prevUnfifoPipe = p;
-              }
-              if (!hasArray(prevDamagedPkg)) {
-                const p = parseJsonSafe(sRow.damaged_packaging_data, []);
-                if (hasArray(p)) prevDamagedPkg = p;
-              }
-              if (!hasArray(prevIncomingPkg)) {
-                const p = parseJsonSafe(sRow.incoming_packaging_data, []);
-                if (hasArray(p)) prevIncomingPkg = p;
-              }
-              if (!hasArray(prevNcProgress)) {
-                const p = parseJsonSafe(sRow.nc_progress_data, []);
-                if (hasArray(p)) prevNcProgress = p;
-              }
-              if (!hasArray(prevStoData)) {
-                const p = parseJsonSafe(sRow.sto_data, []);
-                if (hasArray(p)) prevStoData = p;
-              }
-              if (!hasArray(prevAuditSLocData)) {
-                const p = parseJsonSafe(sRow.audit_sloc_data, []);
-                if (hasArray(p)) prevAuditSLocData = p;
-              }
-              if (!hasObject(prevCustBreakdown)) {
-                const p = parseJsonSafe(sRow.customer_breakdown, {});
-                if (hasObject(p)) prevCustBreakdown = p;
-              }
-            }
-          }
-        }
-      } catch (cloudMergeErr) {
-        console.warn('Failed to query Supabase for merge fallback:', cloudMergeErr);
-      }
-    }
-
     const isExplicitUpload = Array.isArray(uploadedCategories) && uploadedCategories.length > 0;
     const uploadHasPipe = isExplicitUpload ? uploadedCategories.includes('pipe') : hasRealPipe(pipeCapacities);
     const uploadHasCoil = isExplicitUpload ? uploadedCategories.includes('coil') : hasRealCoil(coilStripData);
@@ -1491,6 +1278,158 @@ export async function POST(request: Request) {
     const uploadHasProgressNC = isExplicitUpload ? uploadedCategories.includes('progress_nc') : hasArray(ncProgressData);
     const uploadHasSTO = isExplicitUpload ? (uploadedCategories.includes('sto') && hasArray(stoData)) : hasArray(stoData);
     const uploadHasAuditSLoc = isExplicitUpload ? (uploadedCategories.includes('audit_sloc') && hasArray(auditSLocData)) : hasArray(auditSLocData);
+
+    // Fallback baca data referensi dari Supabase hanya untuk modul yang benar-benar diperlukan
+    if (isSupabaseConfigured && supabase) {
+      try {
+        if (isExplicitUpload) {
+          // Upload eksplisit (Pipa/Coil/LOO/Packaging): HANYA butuh prevLoo untuk mergeLooAndPipeStock jika Pipa atau LOO diunggah.
+          // Menghindari unduh ulang 13 tabel + 10 baris SELECT * warehouse_snapshots (puluhan MB) di setiap upload!
+          const needsLooMergeRef = (uploadHasPipe || uploadHasLoo) && (!hasArray(prevLooST) || !hasArray(prevLooLT));
+          if (needsLooMergeRef) {
+            const looRef = await fetchLatestLooItemsFromSupabase(supabase, dateKey);
+            if (!hasArray(prevLooST) && looRef.looSTData.length > 0) prevLooST = looRef.looSTData;
+            if (!hasArray(prevLooLT) && looRef.looLTData.length > 0) prevLooLT = looRef.looLTData;
+
+            if (!hasArray(prevLooST) || !hasArray(prevLooLT)) {
+              const { data: legLoo } = await supabase
+                .from('warehouse_snapshots')
+                .select('loo_st_data, loo_lt_data')
+                .like('snapshot_key', 'snap_%')
+                .order('snapshot_key', { ascending: false })
+                .limit(2);
+              for (const sRow of legLoo || []) {
+                if (!hasArray(prevLooST)) {
+                  const p = parseJsonSafe(sRow.loo_st_data, []);
+                  if (hasArray(p)) prevLooST = p;
+                }
+                if (!hasArray(prevLooLT)) {
+                  const p = parseJsonSafe(sRow.loo_lt_data, []);
+                  if (hasArray(p)) prevLooLT = p;
+                }
+              }
+            }
+          }
+        } else {
+          // Non-explicit save (manual save snapshot): ambil hanya modul inti tanpa mengunduh STO / NC Progress yang besar
+          const needsCloudFallback =
+            !hasRealPipe(prevPipe) ||
+            !hasArray(prevFastSlow) ||
+            !hasRealCoil(prevCoil) ||
+            !hasArray(prevNcWh) ||
+            !hasArray(prevNcItems) ||
+            !hasArray(prevLooST) ||
+            !hasArray(prevLooLT) ||
+            !hasArray(prevUnfifo) ||
+            !hasArray(prevUnfifoCoil) ||
+            !hasArray(prevUnfifoPipe) ||
+            !hasArray(prevDamagedPkg) ||
+            !hasObject(prevCustBreakdown);
+
+          if (needsCloudFallback) {
+            let cloudRef: any = null;
+            try {
+              cloudRef = await getNormalizedSnapshotFromSupabase(supabase, dateKey, {
+                includeNcProgress: false,
+                includeSto: false,
+              });
+              if (!cloudRef) {
+                cloudRef = await getNormalizedSnapshotFromSupabase(supabase, 'latest', {
+                  includeNcProgress: false,
+                  includeSto: false,
+                });
+              }
+            } catch {
+              // Fallback legacy table
+            }
+
+            if (cloudRef) {
+              if (!hasRealPipe(prevPipe)) prevPipe = cloudRef.pipeCapacities || [];
+              if (!hasArray(prevFastSlow)) prevFastSlow = cloudRef.fastSlowData || [];
+              if (!hasRealCoil(prevCoil)) prevCoil = cloudRef.coilStripData || [];
+              if (!hasArray(prevNcWh)) prevNcWh = cloudRef.ncWarehouseData || [];
+              if (!hasArray(prevNcItems)) prevNcItems = cloudRef.ncItems || [];
+              if (!hasArray(prevLooST)) prevLooST = cloudRef.looSTData || [];
+              if (!hasArray(prevLooLT)) prevLooLT = cloudRef.looLTData || [];
+              if (!hasArray(prevUnfifo)) prevUnfifo = cloudRef.unfifoData || [];
+              if (!hasArray(prevUnfifoCoil)) prevUnfifoCoil = cloudRef.unfifoCoilData || [];
+              if (!hasArray(prevUnfifoPipe)) prevUnfifoPipe = cloudRef.unfifoPipeData || [];
+              if (!hasArray(prevDamagedPkg)) prevDamagedPkg = cloudRef.damagedPackagingData || [];
+              if (!hasObject(prevCustBreakdown)) prevCustBreakdown = cloudRef.customerBreakdown || {};
+            }
+
+            const stillMissing =
+              !hasRealPipe(prevPipe) ||
+              !hasArray(prevFastSlow) ||
+              !hasRealCoil(prevCoil) ||
+              !hasArray(prevLooST) ||
+              !hasArray(prevLooLT);
+
+            if (stillMissing) {
+              const { data: legacyRows } = await supabase
+                .from('warehouse_snapshots')
+                .select('pipe_capacities, fast_slow_data, coil_strip_data, nc_warehouse_data, nc_items, loo_st_data, loo_lt_data, unfifo_data, unfifo_coil_data, unfifo_pipe_data, damaged_packaging_data, customer_breakdown')
+                .like('snapshot_key', 'snap_%')
+                .order('snapshot_key', { ascending: false })
+                .limit(2);
+
+              for (const sRow of legacyRows || []) {
+                if (!hasRealPipe(prevPipe)) {
+                  const p = parseJsonSafe(sRow.pipe_capacities, []);
+                  if (hasRealPipe(p)) prevPipe = p;
+                }
+                if (!hasArray(prevFastSlow)) {
+                  const p = parseJsonSafe(sRow.fast_slow_data, []);
+                  if (hasArray(p)) prevFastSlow = p;
+                }
+                if (!hasRealCoil(prevCoil)) {
+                  const p = parseJsonSafe(sRow.coil_strip_data, []);
+                  if (hasRealCoil(p)) prevCoil = p;
+                }
+                if (!hasArray(prevNcWh)) {
+                  const p = parseJsonSafe(sRow.nc_warehouse_data, []);
+                  if (hasArray(p)) prevNcWh = p;
+                }
+                if (!hasArray(prevNcItems)) {
+                  const p = parseJsonSafe(sRow.nc_items, []);
+                  if (hasArray(p)) prevNcItems = p;
+                }
+                if (!hasArray(prevLooST)) {
+                  const p = parseJsonSafe(sRow.loo_st_data, []);
+                  if (hasArray(p)) prevLooST = p;
+                }
+                if (!hasArray(prevLooLT)) {
+                  const p = parseJsonSafe(sRow.loo_lt_data, []);
+                  if (hasArray(p)) prevLooLT = p;
+                }
+                if (!hasArray(prevUnfifo)) {
+                  const p = parseJsonSafe(sRow.unfifo_data, []);
+                  if (hasArray(p)) prevUnfifo = p;
+                }
+                if (!hasArray(prevUnfifoCoil)) {
+                  const p = parseJsonSafe(sRow.unfifo_coil_data, []);
+                  if (hasArray(p)) prevUnfifoCoil = p;
+                }
+                if (!hasArray(prevUnfifoPipe)) {
+                  const p = parseJsonSafe(sRow.unfifo_pipe_data, []);
+                  if (hasArray(p)) prevUnfifoPipe = p;
+                }
+                if (!hasArray(prevDamagedPkg)) {
+                  const p = parseJsonSafe(sRow.damaged_packaging_data, []);
+                  if (hasArray(p)) prevDamagedPkg = p;
+                }
+                if (!hasObject(prevCustBreakdown)) {
+                  const p = parseJsonSafe(sRow.customer_breakdown, {});
+                  if (hasObject(p)) prevCustBreakdown = p;
+                }
+              }
+            }
+          }
+        }
+      } catch (cloudMergeErr) {
+        console.warn('Failed to query Supabase for merge fallback:', cloudMergeErr);
+      }
+    }
 
     const finalPipe = uploadHasPipe && hasRealPipe(pipeCapacities) ? pipeCapacities : (hasRealPipe(prevPipe) ? prevPipe : (pipeCapacities || []));
     const finalFastSlow = uploadHasPipe && hasArray(fastSlowData) ? fastSlowData : prevFastSlow;
@@ -1654,52 +1593,72 @@ export async function POST(request: Request) {
     };
     if (isSupabaseConfigured && supabase) {
       try {
+        // Saat upload eksplisit, HANYA tulis tabel yang berubah agar tidak menghapus & menulis ulang tabel lain (seperti STO / LOO / NC)
+        const writePipe = !isExplicitUpload || uploadHasPipe;
+        const writeCoil = !isExplicitUpload || uploadHasCoil;
+        const writeLoo = !isExplicitUpload || uploadHasPipe || uploadHasLoo;
+        const writeUnfifo = !isExplicitUpload || uploadHasPipe || uploadHasCoil;
+        const writeDamaged = !isExplicitUpload || uploadHasDamagedPkg;
+        const writeIncoming = !isExplicitUpload || uploadHasIncomingPkg;
+
         const normPromise = saveNormalizedSnapshotToSupabase(supabase, {
           snapshotKey: dateKey,
           lastUpdated: nowStr,
-          pipeCapacities: finalPipe,
-          fastSlowData: finalFastSlow,
-          coilStripData: finalCoil,
-          ncWarehouseData: finalNcWh,
-          ncItems: finalNcItems,
-          looSTData: finalLooST,
-          looLTData: finalLooLT,
-          unfifoData: finalUnfifo,
-          unfifoCoilData: finalUnfifoCoil,
-          unfifoPipeData: finalUnfifoPipe,
-          damagedPackagingData: finalDamagedPkg,
+          pipeCapacities: writePipe ? finalPipe : undefined,
+          fastSlowData: writePipe ? finalFastSlow : undefined,
+          coilStripData: writeCoil ? finalCoil : undefined,
+          ncWarehouseData: writePipe ? finalNcWh : undefined,
+          ncItems: writePipe ? finalNcItems : undefined,
+          looSTData: writeLoo ? finalLooST : undefined,
+          looLTData: writeLoo ? finalLooLT : undefined,
+          unfifoData: writeUnfifo ? finalUnfifo : undefined,
+          unfifoCoilData: writeCoil ? finalUnfifoCoil : undefined,
+          unfifoPipeData: writePipe ? finalUnfifoPipe : undefined,
+          damagedPackagingData: writeDamaged ? finalDamagedPkg : undefined,
           ncProgressData: uploadHasProgressNC ? finalNcProgress : undefined,
-          stoData: finalStoData,
-          customerBreakdown: finalCustBreakdown,
+          stoData: uploadHasSTO ? finalStoData : undefined,
+          customerBreakdown: writePipe ? finalCustBreakdown : undefined,
         });
 
-        // 3b. Simpan juga ke legacy warehouse_snapshots sebagai fallback / backward compatibility
+        // 3b. Simpan parsial ke legacy warehouse_snapshots (hanya kolom yang berubah agar tidak menimpa / menulis ulang payload besar)
         const legacyPayload: any = {
           snapshot_key: dateKey,
           last_updated: nowStr,
-          pipe_capacities: finalPipe,
-          fast_slow_data: finalFastSlow,
-          coil_strip_data: finalCoil,
-          nc_warehouse_data: finalNcWh,
-          nc_items: finalNcItems,
-          loo_st_data: finalLooST,
-          loo_lt_data: finalLooLT,
-          unfifo_data: finalUnfifo,
-          unfifo_coil_data: finalUnfifoCoil,
-          unfifo_pipe_data: finalUnfifoPipe,
-          damaged_packaging_data: finalDamagedPkg,
-          incoming_packaging_data: finalIncomingPkg,
+          ...(writePipe
+            ? {
+                pipe_capacities: finalPipe,
+                fast_slow_data: finalFastSlow,
+                nc_warehouse_data: finalNcWh,
+                nc_items: finalNcItems,
+                unfifo_pipe_data: finalUnfifoPipe,
+                customer_breakdown: finalCustBreakdown,
+              }
+            : {}),
+          ...(writeCoil
+            ? {
+                coil_strip_data: finalCoil,
+                unfifo_coil_data: finalUnfifoCoil,
+              }
+            : {}),
+          ...(writeLoo
+            ? {
+                loo_st_data: finalLooST,
+                loo_lt_data: finalLooLT,
+              }
+            : {}),
+          ...(writeUnfifo ? { unfifo_data: finalUnfifo } : {}),
+          ...(writeDamaged ? { damaged_packaging_data: finalDamagedPkg } : {}),
+          ...(writeIncoming ? { incoming_packaging_data: finalIncomingPkg } : {}),
           ...(uploadHasProgressNC ? { nc_progress_data: finalNcProgress } : {}),
-          customer_breakdown: finalCustBreakdown,
         };
 
         // Hindari payload bloat Vercel (>4.5MB) pada legacy single column jika STO sangat besar
-        if (finalStoData && Array.isArray(finalStoData) && finalStoData.length < 5000) {
+        if (uploadHasSTO && finalStoData && Array.isArray(finalStoData) && finalStoData.length < 5000) {
           legacyPayload.sto_data = finalStoData;
         }
 
         // Hindari payload bloat Vercel (>4.5MB) pada legacy single column jika Audit SLoc sangat besar
-        if (finalAuditSLocData && Array.isArray(finalAuditSLocData) && finalAuditSLocData.length < 5000) {
+        if (uploadHasAuditSLoc && finalAuditSLocData && Array.isArray(finalAuditSLocData) && finalAuditSLocData.length < 5000) {
           legacyPayload.audit_sloc_data = finalAuditSLocData;
         }
 
@@ -1753,6 +1712,14 @@ export async function POST(request: Request) {
       uploadHasPipe !== uploadHasLoo
         ? { looSTData: finalLooST, looLTData: finalLooLT }
         : {};
+
+    if (uploadHasSTO && Array.isArray(finalStoData) && finalStoData.length > 0) {
+      await upsertStoHistoryCacheEntry(
+        db,
+        isSupabaseConfigured ? supabase : null,
+        calculateSTOPeriodSummary(finalStoData, dateKey, nowStr)
+      );
+    }
 
     if (!sqliteSaved && !supabaseSaved && isSupabaseConfigured) {
       return NextResponse.json(
@@ -1866,6 +1833,8 @@ export async function DELETE(request: Request) {
         }
       }
 
+      await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null, keys);
+
       return NextResponse.json({
         success: true,
         message: `Arsip data tanggal ${targetKey.replace('snap_', '')} berhasil dihapus.`,
@@ -1917,6 +1886,8 @@ export async function DELETE(request: Request) {
         console.warn('Supabase reset normalized error:', normErr);
       }
     }
+
+    await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null);
 
     return NextResponse.json({ success: true, message: 'Semua snapshot data berhasil di-reset.' });
   } catch (error: unknown) {

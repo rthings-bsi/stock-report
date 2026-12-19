@@ -1,8 +1,9 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeWildcardMaterialCode } from './materialCode';
 
-// Chunk size for bulk inserts to avoid HTTP payload limits in PostgREST
-const CHUNK_SIZE = 400;
+// Chunk size & concurrency for bulk inserts to avoid HTTP payload limits in PostgREST while minimizing RTT
+const CHUNK_SIZE = 800;
+const CHUNK_INSERT_CONCURRENCY = 3;
 
 function clampNumeric(val: unknown, maxAbs: number, decimals = 2): number {
   const num = Number(val);
@@ -35,13 +36,32 @@ async function chunkInsert(supabase: SupabaseClient, table: string, rows: any[])
   for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
     chunks.push(rows.slice(i, i + CHUNK_SIZE));
   }
-  for (const chunk of chunks) {
-    const { error } = await supabase.from(table).insert(chunk);
+  if (chunks.length === 1) {
+    const { error } = await supabase.from(table).insert(chunks[0]);
     if (error) {
       console.warn(`[Supabase Normalized] Error inserting into ${table}:`, error);
       throw error;
     }
+    return;
   }
+
+  let nextIdx = 0;
+  let firstErr: unknown = null;
+  const worker = async () => {
+    while (!firstErr && nextIdx < chunks.length) {
+      const idx = nextIdx++;
+      const { error } = await supabase.from(table).insert(chunks[idx]);
+      if (error) {
+        firstErr = error;
+        console.warn(`[Supabase Normalized] Error inserting into ${table} (chunk ${idx + 1}/${chunks.length}):`, error);
+        return;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(CHUNK_INSERT_CONCURRENCY, chunks.length) }, worker)
+  );
+  if (firstErr) throw firstErr;
 }
 
 function isMissingColumnError(err: unknown, column: string): boolean {
@@ -251,6 +271,82 @@ function parseJsonObjectSafe(v: any): Record<string, any> {
   return {};
 }
 
+function mapLooRowsToSplit(looRows: any[]): { looSTData: any[]; looLTData: any[] } {
+  const looSTData: any[] = [];
+  const looLTData: any[] = [];
+  for (const r of looRows || []) {
+    const primeTon = Number(r.prime_ton) || 0;
+    const totalStockTon = Number(r.total_stock_ton) || 0;
+    const looTon = Number(r.loo_ton) || 0;
+    const rawPersen = Number(r.persen_fulfillment) || 0;
+    const rawPrimePct = Number(r.prime_fulfillment) || 0;
+    const persenFulfillment =
+      rawPersen >= 9999.99 && looTon > 0
+        ? Number(((totalStockTon / looTon) * 100).toFixed(1))
+        : rawPersen;
+    const primeFulfillment =
+      rawPrimePct >= 9999.99 && looTon > 0
+        ? Number(((primeTon / looTon) * 100).toFixed(1))
+        : rawPrimePct;
+
+    const item = {
+      no: r.no_urut,
+      gudang: r.gudang,
+      gudangs: typeof r.gudangs === 'string' ? JSON.parse(r.gudangs) : r.gudangs,
+      customer: r.customer,
+      ukuran: r.ukuran,
+      kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
+      type: r.material_type,
+      grade: r.grade,
+      primeTon,
+      gradeCTon: Number(r.grade_c_ton) || 0,
+      gradeETon: Number(r.grade_e_ton) || 0,
+      fgTon: Number(r.fg_ton) || 0,
+      wipTon: Number(r.wip_ton) || 0,
+      totalStockTon,
+      looTon,
+      persenFulfillment,
+      primeFulfillment,
+      fgQty: Number(r.fg_qty) || 0,
+      wipQty: Number(r.wip_qty) || 0,
+      totalQty: Number(r.total_qty) || 0,
+      looQty: Number(r.loo_qty) || 0,
+      gudangBreakdown: typeof r.gudang_breakdown === 'string' ? JSON.parse(r.gudang_breakdown) : r.gudang_breakdown,
+    };
+    if (r.loo_type === 'ST') {
+      looSTData.push(item);
+    } else {
+      looLTData.push(item);
+    }
+  }
+  return { looSTData, looLTData };
+}
+
+/**
+ * Ambil khusus `loo_items` (untuk merge lintas upload Pipa/LOO) tanpa mengunduh 12 tabel besar lainnya.
+ */
+export async function fetchLatestLooItemsFromSupabase(
+  supabase: SupabaseClient,
+  snapshotKey: string
+): Promise<{ looSTData: any[]; looLTData: any[] }> {
+  let { data: looRows } = await fetchAllSnapshotRows(supabase, 'loo_items', snapshotKey);
+  if (!looRows || looRows.length === 0) {
+    const { data: latestRow } = await supabase
+      .from('loo_items')
+      .select('snapshot_key')
+      .order('snapshot_key', { ascending: false })
+      .limit(1);
+    if (latestRow && latestRow.length > 0 && latestRow[0].snapshot_key) {
+      const fb = await fetchAllSnapshotRows(supabase, 'loo_items', latestRow[0].snapshot_key);
+      looRows = fb.data || [];
+    }
+  }
+  if (looRows && looRows.length > 0) {
+    return mapLooRowsToSplit(looRows);
+  }
+  return { looSTData: [], looLTData: [] };
+}
+
 function mapCoreModuleRows(rows: {
   pipeRows: any[];
   fsRows: any[];
@@ -333,53 +429,7 @@ function mapCoreModuleRows(rows: {
     remarks: r.remarks,
   }));
 
-  const looSTData: any[] = [];
-  const looLTData: any[] = [];
-  for (const r of rows.looRows || []) {
-    const primeTon = Number(r.prime_ton) || 0;
-    const totalStockTon = Number(r.total_stock_ton) || 0;
-    const looTon = Number(r.loo_ton) || 0;
-    const rawPersen = Number(r.persen_fulfillment) || 0;
-    const rawPrimePct = Number(r.prime_fulfillment) || 0;
-    const persenFulfillment =
-      rawPersen >= 9999.99 && looTon > 0
-        ? Number(((totalStockTon / looTon) * 100).toFixed(1))
-        : rawPersen;
-    const primeFulfillment =
-      rawPrimePct >= 9999.99 && looTon > 0
-        ? Number(((primeTon / looTon) * 100).toFixed(1))
-        : rawPrimePct;
-
-    const item = {
-      no: r.no_urut,
-      gudang: r.gudang,
-      gudangs: typeof r.gudangs === 'string' ? JSON.parse(r.gudangs) : r.gudangs,
-      customer: r.customer,
-      ukuran: r.ukuran,
-      kodeMaterial: normalizeWildcardMaterialCode(r.kode_material),
-      type: r.material_type,
-      grade: r.grade,
-      primeTon,
-      gradeCTon: Number(r.grade_c_ton) || 0,
-      gradeETon: Number(r.grade_e_ton) || 0,
-      fgTon: Number(r.fg_ton) || 0,
-      wipTon: Number(r.wip_ton) || 0,
-      totalStockTon,
-      looTon,
-      persenFulfillment,
-      primeFulfillment,
-      fgQty: Number(r.fg_qty) || 0,
-      wipQty: Number(r.wip_qty) || 0,
-      totalQty: Number(r.total_qty) || 0,
-      looQty: Number(r.loo_qty) || 0,
-      gudangBreakdown: typeof r.gudang_breakdown === 'string' ? JSON.parse(r.gudang_breakdown) : r.gudang_breakdown,
-    };
-    if (r.loo_type === 'ST') {
-      looSTData.push(item);
-    } else {
-      looLTData.push(item);
-    }
-  }
+  const { looSTData, looLTData } = mapLooRowsToSplit(rows.looRows || []);
 
   const unfifoData = (rows.unfifoRows || []).map((r: any) => ({
     gudang: r.gudang,

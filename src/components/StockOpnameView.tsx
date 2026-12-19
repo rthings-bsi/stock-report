@@ -15,6 +15,7 @@ import {
 } from '../types/warehouse';
 import {
   calculateSTOSummary,
+  calculateSTOResumeTable,
   calculateSTOGudangRecap,
   calculateSTOSLocRecap,
   calculateSTOPeriodSummary,
@@ -62,7 +63,10 @@ import {
   SURFACE_RESET_BTN,
 } from './MenuBanner';
 import { useRegisterHeaderExport } from './HeaderExportContext';
-import { VarianceKpiGrid } from './VarianceKpiGrid';
+import {
+  fetchStoHistoryCached,
+  getFreshStoHistoryCache,
+} from '@/lib/stoHistoryCache';
 
 ChartJS.register(...registerables);
 
@@ -71,6 +75,8 @@ interface StockOpnameViewProps {
   isCustomizing?: boolean;
   onDataUpdate?: (newData: StockOpnameItem[]) => void;
   targetDate?: string;
+  snapshotKey?: string;
+  historyRefreshKey?: number;
 }
 
 interface CardState {
@@ -92,6 +98,8 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   isCustomizing = false,
   onDataUpdate,
   targetDate,
+  snapshotKey,
+  historyRefreshKey = 0,
 }) => {
   const normalizedData = useMemo(() => {
     if (!Array.isArray(data)) return [];
@@ -160,67 +168,88 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   const [slocDiffOnly, setSlocDiffOnly] = useState<boolean>(false);
   const [slocFilterMode, setSlocFilterMode] = useState<'all' | 'minus' | 'plus'>('all');
 
-  // STO Period Comparison States
+  // STO Period Comparison States (instan dari client cache + merge non-blocking)
   const [periodMetric, setPeriodMetric] = useState<'all' | 'ton' | 'qty' | 'accuracy' | 'item'>('all');
-  const [stoPeriods, setStoPeriods] = useState<StockOpnamePeriodSummary[]>([]);
-  const [isLoadingPeriods, setIsLoadingPeriods] = useState<boolean>(false);
+  const [serverPeriods, setServerPeriods] = useState<StockOpnamePeriodSummary[]>(
+    () => getFreshStoHistoryCache() || []
+  );
+  const [isLoadingPeriods, setIsLoadingPeriods] = useState<boolean>(
+    () => getFreshStoHistoryCache() === null
+  );
 
-  // Fetch STO periods history from API & merge with active uploaded items
+  // Fetch STO periods history ONCE per cache lifecycle (tidak re-fetch tiap ganti items/filter)
   useEffect(() => {
     let active = true;
-    const fetchHistory = async () => {
-      setIsLoadingPeriods(true);
-      try {
-        const res = await fetch('/api/warehouse?sto_history=true');
-        const json = await res.json();
-        if (active && json?.success && Array.isArray(json.periods)) {
-          let list: StockOpnamePeriodSummary[] = [...json.periods];
+    const fresh = getFreshStoHistoryCache();
+    if (fresh) {
+      setServerPeriods(fresh);
+      setIsLoadingPeriods(false);
+      return;
+    }
 
-          if (items.length > 0) {
-            const currentPeriodKey = targetDate ? `snap_${targetDate}` : 'snap_current';
-            const existingIdx = list.findIndex(
-              (p) => p.periodKey === currentPeriodKey || (targetDate && p.lastUpdated === targetDate)
-            );
-
-            const currentSummary = calculateSTOPeriodSummary(
-              items,
-              currentPeriodKey,
-              targetDate || new Date().toISOString().slice(0, 10),
-              targetDate ? undefined : 'Sesi Aktif'
-            );
-
-            if (existingIdx >= 0) {
-              list[existingIdx] = currentSummary;
-            } else {
-              list.push(currentSummary);
-            }
-          }
-
-          const getPeriodSortKey = (p: StockOpnamePeriodSummary): string => {
-            const keyMatch = p.periodKey?.match(/snap_(\d{4}-\d{2}-\d{2})/);
-            if (keyMatch) return keyMatch[1];
-            const dmyMatch = p.lastUpdated?.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
-            if (dmyMatch) {
-              const [, d, m, y] = dmyMatch;
-              return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-            }
-            return p.lastUpdated || p.periodKey || '';
-          };
-          list.sort((a, b) => getPeriodSortKey(a).localeCompare(getPeriodSortKey(b)));
-          setStoPeriods(list);
-        }
-      } catch (err) {
-        console.warn('Gagal memuat riwayat STO:', err);
-      } finally {
-        if (active) setIsLoadingPeriods(false);
+    setIsLoadingPeriods(true);
+    fetchStoHistoryCached().then((periods) => {
+      if (!active) return;
+      if (periods) {
+        setServerPeriods(periods);
       }
-    };
+      setIsLoadingPeriods(false);
+    });
 
-    fetchHistory();
     return () => {
       active = false;
     };
-  }, [items, targetDate]);
+  }, [historyRefreshKey]);
+
+  // Gabungkan riwayat server + periode aktif secara sinkron di memori (render 0ms)
+  const stoPeriods = useMemo(() => {
+    const list: StockOpnamePeriodSummary[] = [...serverPeriods];
+
+    if (items.length > 0) {
+      let currentPeriodKey = 'snap_current';
+      if (snapshotKey && /^snap_\d{4}-\d{2}-\d{2}$/.test(snapshotKey)) {
+        currentPeriodKey = snapshotKey;
+      } else if (targetDate) {
+        const isoMatch = targetDate.match(/(\d{4})-(\d{2})-(\d{2})/);
+        const dmyMatch = targetDate.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+        if (isoMatch) {
+          currentPeriodKey = `snap_${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+        } else if (dmyMatch) {
+          currentPeriodKey = `snap_${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+        }
+      }
+
+      const existingIdx = list.findIndex(
+        (p) => p.periodKey === currentPeriodKey || (targetDate && p.lastUpdated === targetDate)
+      );
+
+      const currentSummary = calculateSTOPeriodSummary(
+        items,
+        currentPeriodKey,
+        targetDate || new Date().toISOString().slice(0, 10),
+        currentPeriodKey === 'snap_current' ? 'Sesi Aktif' : undefined
+      );
+
+      if (existingIdx >= 0) {
+        list[existingIdx] = currentSummary;
+      } else {
+        list.push(currentSummary);
+      }
+    }
+
+    const getPeriodSortKey = (p: StockOpnamePeriodSummary): string => {
+      const keyMatch = p.periodKey?.match(/snap_(\d{4}-\d{2}-\d{2})/);
+      if (keyMatch) return keyMatch[1];
+      const dmyMatch = p.lastUpdated?.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+      if (dmyMatch) {
+        const [, d, m, y] = dmyMatch;
+        return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+      }
+      return p.lastUpdated || p.periodKey || '';
+    };
+
+    return list.sort((a, b) => getPeriodSortKey(a).localeCompare(getPeriodSortKey(b)));
+  }, [serverPeriods, items, targetDate, snapshotKey]);
 
   // Sinkronisasi filter gudang per SLoc dengan filter gudang global bila berubah
   useEffect(() => {
@@ -327,8 +356,8 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
     }
   }, [selectedGudang, availableSLocs, selectedSLoc]);
 
-  // Filter items berdasarkan Scope Lokasi, Kategori, Gudang/Subcont, SLoc, Tab, dan Search
-  const filteredItems = useMemo(() => {
+  // Filter items berdasarkan Scope Lokasi, Kategori, Gudang/Subcont, SLoc, dan Search (sebelum filter activeTab untuk tabel Resume)
+  const resumeBaseItems = useMemo(() => {
     return categoryItems.filter((item) => {
       if (locationScope === 'gudang') {
         if (selectedGudang !== 'ALL' && item.gudang !== selectedGudang) return false;
@@ -336,10 +365,6 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
       } else {
         if (selectedSubcont !== 'ALL' && getSubcontLabel(item) !== selectedSubcont) return false;
       }
-
-      if (activeTab === 'SESUAI' && item.status !== 'SESUAI') return false;
-      if (activeTab === 'SELISIH_MINUS' && item.status !== 'SELISIH_MINUS') return false;
-      if (activeTab === 'SELISIH_PLUS' && item.status !== 'SELISIH_PLUS') return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -364,7 +389,35 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
 
       return true;
     });
-  }, [categoryItems, locationScope, selectedGudang, selectedSubcont, selectedSLoc, activeTab, searchQuery]);
+  }, [categoryItems, locationScope, selectedGudang, selectedSubcont, selectedSLoc, searchQuery]);
+
+  // Filter items berdasarkan activeTab (status selisih)
+  const filteredItems = useMemo(() => {
+    if (activeTab === 'ALL') return resumeBaseItems;
+    return resumeBaseItems.filter((item) => item.status === activeTab);
+  }, [resumeBaseItems, activeTab]);
+
+  const resumeTable = useMemo(() => {
+    return calculateSTOResumeTable(resumeBaseItems);
+  }, [resumeBaseItems]);
+
+  const resumeAreaLabel = useMemo(() => {
+    if (locationScope === 'subcont') {
+      if (selectedSubcont !== 'ALL') return `SUBCONT - ${selectedSubcont.toUpperCase()}`;
+      if (materialFilter === 'PIPE') return 'ALL PIPA SUBCONT';
+      if (materialFilter === 'COIL_STRIP') return 'ALL COIL & STRIP SUBCONT';
+      return 'ALL SUBCONT';
+    }
+    if (selectedGudang !== 'ALL') {
+      return selectedSLoc !== 'ALL' ? `${selectedGudang} (${selectedSLoc})` : selectedGudang;
+    }
+    if (selectedSLoc !== 'ALL') return `SLOC ${selectedSLoc}`;
+    if (materialFilter === 'PIPE') return 'ALL PIPA';
+    if (materialFilter === 'COIL_STRIP') return 'ALL COIL & STRIP';
+    if (categoryCounts.coilStrip === 0 && categoryCounts.pipe > 0) return 'ALL PIPA';
+    if (categoryCounts.pipe === 0 && categoryCounts.coilStrip > 0) return 'ALL COIL & STRIP';
+    return 'ALL GUDANG';
+  }, [locationScope, selectedSubcont, selectedGudang, selectedSLoc, materialFilter, categoryCounts]);
 
   // Total terhitung untuk baris footer tabel terfilter
   const filteredTotals = useMemo(() => {
@@ -1384,48 +1437,74 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   // ==========================================
   // CHART 5: PERBANDINGAN STO PER PERIODE
   // ==========================================
-  const periodStatsList = useMemo(() => {
-    return stoPeriods.map((p) => {
-      const catMetrics =
-        materialFilter !== 'ALL' ? p.byCategory?.[materialFilter] : undefined;
-      const base = catMetrics ?? p;
-      const source =
-        selectedGudang !== 'ALL' && base.gudangBreakdown?.[selectedGudang]
-          ? {
-              accuracy: base.gudangBreakdown[selectedGudang].accuracyRate,
-              sapTon: base.gudangBreakdown[selectedGudang].sapTon,
-              actualTon: base.gudangBreakdown[selectedGudang].actualTon,
-              varianceTon: base.gudangBreakdown[selectedGudang].varianceTon,
-              sapQty: base.gudangBreakdown[selectedGudang].sapQty,
-              actualQty: base.gudangBreakdown[selectedGudang].actualQty,
-              itemCount: base.gudangBreakdown[selectedGudang].itemCount,
-              matchingCount: base.gudangBreakdown[selectedGudang].matchingCount,
-            }
-          : {
-              accuracy: base.accuracyRate,
-              sapTon: base.sapTon,
-              actualTon: base.actualTon,
-              varianceTon: base.varianceTon,
-              sapQty: base.sapQty,
-              actualQty: base.actualQty,
-              itemCount: base.totalItems,
-              matchingCount: base.matchingCount,
-            };
+  const activePeriodLocation = locationScope === 'subcont' ? selectedSubcont : selectedGudang;
+  const activePeriodLocationKey =
+    locationScope === 'subcont' && selectedSubcont !== 'ALL'
+      ? /^subcont\b/i.test(selectedSubcont)
+        ? selectedSubcont
+        : `Subcont - ${selectedSubcont}`
+      : activePeriodLocation;
 
-      return {
-        periodKey: p.periodKey,
-        label: p.label || p.lastUpdated,
-        accuracy: Number((source.accuracy || 0).toFixed(1)),
-        sapTon: Number((source.sapTon || 0).toFixed(2)),
-        actualTon: Number((source.actualTon || 0).toFixed(2)),
-        varianceTon: Number((source.varianceTon || 0).toFixed(2)),
-        sapQty: source.sapQty || 0,
-        actualQty: source.actualQty || 0,
-        itemCount: source.itemCount || 0,
-        matchingCount: source.matchingCount || 0,
-      };
-    });
-  }, [stoPeriods, selectedGudang, materialFilter]);
+  const periodStatsList = useMemo(() => {
+    return stoPeriods
+      .map((p) => {
+        const scopeMetrics = p.byScope?.[locationScope];
+        const base = scopeMetrics
+          ? (materialFilter !== 'ALL' ? scopeMetrics.byCategory?.[materialFilter] : undefined) ?? scopeMetrics
+          : (materialFilter !== 'ALL' ? p.byCategory?.[materialFilter] : undefined) ?? p;
+
+        const breakdownEntry =
+          activePeriodLocationKey !== 'ALL' ? base.gudangBreakdown?.[activePeriodLocationKey] : undefined;
+
+        const source =
+          activePeriodLocationKey !== 'ALL'
+            ? breakdownEntry
+              ? {
+                  accuracy: breakdownEntry.accuracyRate,
+                  sapTon: breakdownEntry.sapTon,
+                  actualTon: breakdownEntry.actualTon,
+                  varianceTon: breakdownEntry.varianceTon,
+                  sapQty: breakdownEntry.sapQty,
+                  actualQty: breakdownEntry.actualQty,
+                  itemCount: breakdownEntry.itemCount,
+                  matchingCount: breakdownEntry.matchingCount,
+                }
+              : {
+                  accuracy: 0,
+                  sapTon: 0,
+                  actualTon: 0,
+                  varianceTon: 0,
+                  sapQty: 0,
+                  actualQty: 0,
+                  itemCount: 0,
+                  matchingCount: 0,
+                }
+            : {
+                accuracy: base.accuracyRate,
+                sapTon: base.sapTon,
+                actualTon: base.actualTon,
+                varianceTon: base.varianceTon,
+                sapQty: base.sapQty,
+                actualQty: base.actualQty,
+                itemCount: base.totalItems,
+                matchingCount: base.matchingCount,
+              };
+
+        return {
+          periodKey: p.periodKey,
+          label: p.label || p.lastUpdated,
+          accuracy: Number((source.accuracy || 0).toFixed(1)),
+          sapTon: Number((source.sapTon || 0).toFixed(2)),
+          actualTon: Number((source.actualTon || 0).toFixed(2)),
+          varianceTon: Number((source.varianceTon || 0).toFixed(2)),
+          sapQty: source.sapQty || 0,
+          actualQty: source.actualQty || 0,
+          itemCount: source.itemCount || 0,
+          matchingCount: source.matchingCount || 0,
+        };
+      })
+      .filter((s) => s.itemCount > 0);
+  }, [stoPeriods, locationScope, activePeriodLocationKey, materialFilter]);
 
   const accuracyAxisMin = useMemo(() => {
     if (periodStatsList.length === 0) return 85;
@@ -1439,42 +1518,44 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
     }
 
     const labels = periodStatsList.map((v) => v.label);
+    const periodCount = periodStatsList.length;
     const barGeometry = {
       type: 'bar' as const,
-      borderWidth: 1,
-      borderRadius: 8,
+      borderWidth: 0,
+      borderRadius: { topLeft: 7, topRight: 7, bottomLeft: 0, bottomRight: 0 },
       borderSkipped: 'bottom' as const,
-      barPercentage: 0.72,
-      categoryPercentage: periodStatsList.length <= 3 ? 0.42 : 0.62,
-      maxBarThickness: 46,
+      barPercentage: periodCount <= 2 ? 0.84 : 0.78,
+      categoryPercentage:
+        periodCount === 1 ? 0.14 : periodCount === 2 ? 0.28 : periodCount === 3 ? 0.42 : 0.62,
+      maxBarThickness: 38,
       yAxisID: 'y',
     };
 
     const sapBarTheme = {
       ...barGeometry,
-      backgroundColor: 'rgba(148, 144, 136, 0.82)',
-      borderColor: '#787470',
+      backgroundColor: '#d3cec4',
+      hoverBackgroundColor: '#bfb9ac',
     };
 
     const actualBarTheme = {
       ...barGeometry,
-      backgroundColor: 'rgba(0, 96, 65, 0.88)',
-      borderColor: '#004931',
+      backgroundColor: '#006041',
+      hoverBackgroundColor: '#004c33',
     };
 
     const accuracyLineTheme = {
       type: 'line' as const,
       label: 'Akurasi STO (%)',
       data: periodStatsList.map((v) => v.accuracy),
-      borderColor: '#879434',
-      backgroundColor: 'rgba(151, 162, 89, 0.14)',
-      pointBackgroundColor: '#879434',
+      borderColor: '#8d9b37',
+      backgroundColor: 'rgba(141, 155, 55, 0.10)',
+      pointBackgroundColor: '#8d9b37',
       pointBorderColor: '#ffffff',
       pointBorderWidth: 2,
-      pointRadius: 5,
-      pointHoverRadius: 7,
-      borderWidth: 2.5,
-      tension: 0.28,
+      pointRadius: periodCount === 1 ? 4.5 : 4,
+      pointHoverRadius: 6,
+      borderWidth: 2,
+      tension: 0.34,
     };
 
     if (periodMetric === 'all') {
@@ -1572,10 +1653,43 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
 
               ctx.save();
               ctx.font = '700 10px "Plus Jakarta Sans", system-ui, sans-serif';
-              ctx.fillStyle = fillStyle;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(text, element.x, element.y + yOffset);
+
+              const isAccuracyPoint =
+                (currentMetric === 'all' && dataset.type === 'line') || currentMetric === 'accuracy';
+              if (isAccuracyPoint) {
+                const labelY = element.y - 18;
+                const textWidth = ctx.measureText(text).width;
+                const pillW = textWidth + 14;
+                const pillH = 18;
+                const pillX = element.x - pillW / 2;
+                const pillY = labelY - pillH / 2;
+                const r = 9;
+
+                ctx.beginPath();
+                ctx.moveTo(pillX + r, pillY);
+                ctx.lineTo(pillX + pillW - r, pillY);
+                ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
+                ctx.lineTo(pillX + pillW, pillY + pillH - r);
+                ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
+                ctx.lineTo(pillX + r, pillY + pillH);
+                ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
+                ctx.lineTo(pillX, pillY + r);
+                ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
+                ctx.closePath();
+                ctx.fillStyle = '#f3f6e4';
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(135, 148, 52, 0.35)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = '#4e5917';
+                ctx.fillText(text, element.x, labelY + 0.5);
+              } else {
+                ctx.fillStyle = fillStyle;
+                ctx.fillText(text, element.x, element.y + yOffset);
+              }
               ctx.restore();
             }
           });
@@ -1593,9 +1707,9 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
       maintainAspectRatio: false,
       layout: {
         padding: {
-          top: 28,
-          right: 6,
-          left: 2,
+          top: 30,
+          right: 8,
+          left: 4,
         },
       },
       interaction: {
@@ -1629,10 +1743,11 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
       scales: {
         x: {
           grid: { display: false },
-          border: { color: '#e6e2db' },
+          border: { color: '#ebe7df' },
           ticks: {
-            font: { family: '"Plus Jakarta Sans", system-ui, sans-serif', size: 11.5, weight: 700 },
-            color: '#222126',
+            padding: 6,
+            font: { family: '"Plus Jakarta Sans", system-ui, sans-serif', size: 11, weight: 600 },
+            color: '#4a484e',
           },
         },
         y: {
@@ -1640,23 +1755,26 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
           display: true,
           position: 'left' as const,
           beginAtZero: !isAccuracyOnly,
-          ...(isAccuracyOnly ? { min: accuracyAxisMin, max: 100 } : { grace: '18%' }),
+          ...(isAccuracyOnly ? { min: accuracyAxisMin, max: 102 } : { grace: '22%' }),
           border: { display: false },
-          grid: { color: '#efece6' },
+          grid: { color: '#f3f1ec' },
           ticks: {
-            font: { family: '"Plus Jakarta Sans", system-ui, sans-serif', size: 10.5, weight: 600 },
-            color: isAccuracyOnly ? '#5f6c1e' : '#787470',
+            maxTicksLimit: 5,
+            padding: 8,
+            font: { family: '"Plus Jakarta Sans", system-ui, sans-serif', size: 10, weight: 500 },
+            color: isAccuracyOnly ? '#6d7928' : '#8a867e',
             callback: (v: any) => {
+              const num = Number(v);
+              if (periodMetric === 'accuracy') {
+                return num > 100 ? '' : `${num}%`;
+              }
               if (periodMetric === 'all' || periodMetric === 'ton') {
-                return `${v} T`;
+                return `${num.toLocaleString('id-ID')} T`;
               }
               if (periodMetric === 'qty') {
-                return v >= 1000 ? `${v / 1000}k` : v;
+                return num >= 1000 ? `${num / 1000}k` : num;
               }
-              if (periodMetric === 'accuracy') {
-                return `${v}%`;
-              }
-              return v;
+              return num.toLocaleString('id-ID');
             },
           },
         },
@@ -1667,13 +1785,15 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 display: true,
                 position: 'right' as const,
                 min: accuracyAxisMin,
-                max: 100,
+                max: 102,
                 border: { display: false },
                 grid: { drawOnChartArea: false },
                 ticks: {
-                  font: { family: '"Plus Jakarta Sans", system-ui, sans-serif', size: 10.5, weight: 600 },
-                  color: '#5f6c1e',
-                  callback: (v: any) => `${v}%`,
+                  maxTicksLimit: 4,
+                  padding: 8,
+                  font: { family: '"Plus Jakarta Sans", system-ui, sans-serif', size: 10, weight: 500 },
+                  color: '#7c8832',
+                  callback: (v: any) => (Number(v) > 100 ? '' : `${v}%`),
                 },
               },
             }
@@ -1865,21 +1985,368 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         }
       />
 
-      {/* 2. KPI Stat Cards */}
-      <VarianceKpiGrid
-        summary={summary}
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        totalLabel={
-          materialFilter === 'COIL_STRIP'
-            ? 'Total Item Coil & Strip'
-            : materialFilter === 'PIPE'
-            ? 'Total Item STO Pipa'
-            : 'Total Item STO'
-        }
-        totalDescription="Record opname SAP"
-        pcsUnit={qtyUnit}
-      />
+      {/* 2. Executive Resume Hasil Stock Opname (Desain Premium SPINDO) */}
+      {(() => {
+        const resumeQtyUnitLower = materialFilter === 'COIL_STRIP' ? 'roll' : 'pcs';
+        const resumeQtyUnitUpper = materialFilter === 'COIL_STRIP' ? 'ROLL' : 'PCS';
+        const fmtQtyCell = (val: number) => {
+          const isInt = Math.abs(val - Math.round(val)) < 1e-6;
+          return val.toLocaleString('id-ID', {
+            minimumFractionDigits: isInt ? 0 : 2,
+            maximumFractionDigits: isInt ? 0 : 2,
+          });
+        };
+        const fmtKgCell = (val: number) =>
+          val.toLocaleString('id-ID', {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          });
+        const fmtAccCell = (val: number) =>
+          `${val.toLocaleString('id-ID', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}%`;
+        const accTone = (val: number) =>
+          val >= 99 ? 'text-[#006041]' : val >= 95 ? 'text-amber-700' : 'text-rose-600';
+        const accBarTone = (val: number) =>
+          val >= 99 ? 'bg-[#006041]' : val >= 95 ? 'bg-amber-500' : 'bg-rose-500';
+
+        const sesuaiItemCount = resumeTable.rows[2].itemCount;
+        const minAccuracy = Math.min(
+          resumeTable.accuracy.itemPct,
+          resumeTable.accuracy.qtyPct,
+          resumeTable.accuracy.kgPct
+        );
+        const accuracyBadge =
+          resumeTable.grandTotal.itemCount === 0
+            ? { label: 'Belum Ada Data', cls: 'bg-[#f4f2ef] text-[#787470] border-[#e6e2db]' }
+            : minAccuracy >= 99
+            ? { label: 'Optimal', cls: 'bg-[#e7f0ee] text-[#006041] border-[#006041]/20' }
+            : minAccuracy >= 95
+            ? { label: 'Perlu Evaluasi', cls: 'bg-amber-50 text-amber-800 border-amber-200/80' }
+            : { label: 'Perlu Cek', cls: 'bg-rose-50 text-rose-700 border-rose-200/80' };
+
+        const accuracyMetrics = [
+          {
+            key: 'item',
+            label: 'Akurasi Item',
+            detail: `${sesuaiItemCount.toLocaleString('id-ID')} / ${resumeTable.grandTotal.itemCount.toLocaleString('id-ID')} item`,
+            pct: resumeTable.accuracy.itemPct,
+          },
+          {
+            key: 'qty',
+            label: `Akurasi Qty (${resumeQtyUnitUpper})`,
+            detail:
+              resumeTable.grandTotal.diffQty === 0
+                ? 'Selisih 0'
+                : `Selisih ${fmtQtyCell(resumeTable.grandTotal.diffQty)} ${resumeQtyUnitLower}`,
+            pct: resumeTable.accuracy.qtyPct,
+          },
+          {
+            key: 'kg',
+            label: 'Akurasi Berat (KG)',
+            detail:
+              resumeTable.grandTotal.diffKg === 0
+                ? 'Selisih 0,0 kg'
+                : `Selisih ${fmtKgCell(resumeTable.grandTotal.diffKg)} kg`,
+            pct: resumeTable.accuracy.kgPct,
+          },
+        ];
+
+        return (
+          <div className="bg-white rounded-2xl border border-[#e6e2db] shadow-xs overflow-hidden">
+            {/* Top Context Bar */}
+            <div className="px-4 sm:px-5 py-3 border-b border-[#efece6] bg-[#fcfbf9] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="h-8 w-8 rounded-xl bg-[#e7f0ee] text-[#006041] flex items-center justify-center shrink-0">
+                  <ClipboardCheck className="h-4 w-4" />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[13.5px] font-bold text-[#1a4034] tracking-tight">
+                    Resume Hasil Stock Opname
+                  </h3>
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#e7f0ee] text-[#006041] border border-[#006041]/15">
+                    {resumeAreaLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activeTab !== 'ALL' ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('ALL')}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full bg-[#e7f0ee] text-[#006041] hover:bg-[#d8e8e3] border border-[#006041]/20 transition-colors cursor-pointer"
+                  >
+                    <span>
+                      Filter:{' '}
+                      {activeTab === 'SELISIH_MINUS'
+                        ? 'Sel. Minus'
+                        : activeTab === 'SELISIH_PLUS'
+                        ? 'Sel. Over'
+                        : 'Sesuai'}
+                    </span>
+                    <span className="text-[#006041]/60">×</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-medium text-[#787470]">
+                    Klik baris status untuk filter detail
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Split Content: Operational Breakdown (Left) + Accuracy Spotlight (Right) */}
+            <div className="grid grid-cols-1 xl:grid-cols-12">
+              {/* LEFT ZONE: Modern Borderless Breakdown Table */}
+              <div className="xl:col-span-8 flex flex-col justify-between overflow-x-auto">
+                <table className="w-full min-w-[680px] border-collapse font-tabular">
+                  <thead>
+                    <tr className="bg-[#faf9f7] text-[10px] font-bold uppercase tracking-wider">
+                      <th
+                        rowSpan={2}
+                        className="pl-5 pr-3 py-2.5 text-left text-[#6e6b66] border-b border-[#ece9e2] align-bottom"
+                      >
+                        Jenis Selisih
+                      </th>
+                      <th
+                        rowSpan={2}
+                        className="px-3 py-2.5 text-right text-[#6e6b66] border-b border-[#ece9e2] align-bottom"
+                      >
+                        Item
+                      </th>
+                      <th colSpan={2} className="px-3 pt-2.5 pb-1 text-center text-[#59575c]">
+                        <span className="inline-block w-full pb-1 border-b border-[#dcd7ce]">
+                          SAP
+                        </span>
+                      </th>
+                      <th colSpan={2} className="px-3 pt-2.5 pb-1 text-center text-[#006041]">
+                        <span className="inline-block w-full pb-1 border-b border-[#006041]/25">
+                          STO
+                        </span>
+                      </th>
+                      <th colSpan={2} className="pl-3 pr-5 pt-2.5 pb-1 text-center text-rose-700/85">
+                        <span className="inline-block w-full pb-1 border-b border-rose-200/90">
+                          Selisih
+                        </span>
+                      </th>
+                    </tr>
+                    <tr className="bg-[#faf9f7] text-[10px] font-semibold uppercase tracking-wider text-[#787470] border-b border-[#ece9e2]">
+                      <th className="px-3 pt-1 pb-2 text-right whitespace-nowrap">
+                        Qty ({resumeQtyUnitLower})
+                      </th>
+                      <th className="px-3 pt-1 pb-2 text-right whitespace-nowrap">
+                        Berat (kg)
+                      </th>
+                      <th className="px-3 pt-1 pb-2 text-right whitespace-nowrap">
+                        Qty ({resumeQtyUnitLower})
+                      </th>
+                      <th className="px-3 pt-1 pb-2 text-right whitespace-nowrap">
+                        Berat (kg)
+                      </th>
+                      <th className="px-3 pt-1 pb-2 text-right whitespace-nowrap">
+                        Qty ({resumeQtyUnitLower})
+                      </th>
+                      <th className="pl-3 pr-5 pt-1 pb-2 text-right whitespace-nowrap">
+                        Berat (kg)
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y divide-[#f2efe9] text-[12.5px]">
+                    {resumeTable.rows.map((row) => {
+                      const isSelected = activeTab === row.status;
+                      const isMinus = row.status === 'SELISIH_MINUS';
+                      const isOver = row.status === 'SELISIH_PLUS';
+                      const isSesuai = row.status === 'SESUAI';
+
+                      const rowClass = isMinus
+                        ? isSelected
+                          ? 'bg-rose-50/65 shadow-[inset_3px_0_0_#e11d48]'
+                          : 'hover:bg-[#faf8f6]'
+                        : isOver
+                        ? isSelected
+                          ? 'bg-amber-50/70 shadow-[inset_3px_0_0_#d97706]'
+                          : 'hover:bg-[#faf8f6]'
+                        : isSelected
+                        ? 'bg-[#e7f0ee]/60 shadow-[inset_3px_0_0_#006041]'
+                        : 'hover:bg-[#f6faf8]';
+
+                      const pillClass = isMinus
+                        ? 'bg-rose-50 text-rose-700 border-rose-200/75'
+                        : isOver
+                        ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                        : 'bg-[#e7f0ee] text-[#006041] border-[#006041]/15';
+
+                      const diffClass =
+                        isSesuai || (row.diffQty === 0 && row.diffKg === 0)
+                          ? 'text-[#c4bfb6]'
+                          : isMinus
+                          ? 'font-bold text-rose-600'
+                          : 'font-bold text-amber-700';
+
+                      return (
+                        <tr
+                          key={row.status}
+                          onClick={() => setActiveTab((prev) => (prev === row.status ? 'ALL' : row.status))}
+                          title={`Klik untuk filter status ${row.label}`}
+                          className={cn('transition-colors cursor-pointer', rowClass)}
+                        >
+                          <td className="pl-5 pr-3 py-3 whitespace-nowrap">
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border',
+                                pillClass
+                              )}
+                            >
+                              {isMinus ? (
+                                <MinusCircle className="h-3 w-3 shrink-0" />
+                              ) : isOver ? (
+                                <PlusCircle className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <CheckCircle2 className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>{row.label}</span>
+                            </span>
+                          </td>
+                          <td
+                            className={cn(
+                              'px-3 py-3 text-right font-bold',
+                              row.itemCount === 0 ? 'text-[#c4bfb6] font-medium' : 'text-[#1a4034]'
+                            )}
+                          >
+                            {row.itemCount.toLocaleString('id-ID')}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-3 py-3 text-right',
+                              row.sapQty === 0 ? 'text-[#c4bfb6]' : 'text-[#2c2a2f]'
+                            )}
+                          >
+                            {fmtQtyCell(row.sapQty)}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-3 py-3 text-right',
+                              row.sapKg === 0 ? 'text-[#c4bfb6]' : 'text-[#2c2a2f]'
+                            )}
+                          >
+                            {fmtKgCell(row.sapKg)}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-3 py-3 text-right',
+                              row.stoQty === 0 ? 'text-[#c4bfb6]' : 'text-[#18191f] font-medium'
+                            )}
+                          >
+                            {fmtQtyCell(row.stoQty)}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-3 py-3 text-right',
+                              row.stoKg === 0 ? 'text-[#c4bfb6]' : 'text-[#18191f] font-medium'
+                            )}
+                          >
+                            {fmtKgCell(row.stoKg)}
+                          </td>
+                          <td className={cn('px-3 py-3 text-right', isSesuai || row.diffQty === 0 ? 'text-[#c4bfb6]' : diffClass)}>
+                            {isSesuai || row.diffQty === 0 ? '—' : fmtQtyCell(row.diffQty)}
+                          </td>
+                          <td className={cn('pl-3 pr-5 py-3 text-right', isSesuai || row.diffKg === 0 ? 'text-[#c4bfb6]' : diffClass)}>
+                            {isSesuai || row.diffKg === 0 ? '—' : fmtKgCell(row.diffKg)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+
+                  <tfoot>
+                    <tr
+                      onClick={() => setActiveTab('ALL')}
+                      title="Klik untuk tampilkan semua status"
+                      className="bg-[#f4f2ef]/85 hover:bg-[#ece8e0] text-[#1a4034] text-[12.5px] font-bold border-t border-[#e2ddd4] transition-colors cursor-pointer"
+                    >
+                      <td className="pl-5 pr-3 py-3 uppercase text-[11px] tracking-wider text-[#1a4034]">
+                        Grand Total
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        {resumeTable.grandTotal.itemCount.toLocaleString('id-ID')}
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        {fmtQtyCell(resumeTable.grandTotal.sapQty)}
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        {fmtKgCell(resumeTable.grandTotal.sapKg)}
+                      </td>
+                      <td className="px-3 py-3 text-right text-[#006041]">
+                        {fmtQtyCell(resumeTable.grandTotal.stoQty)}
+                      </td>
+                      <td className="px-3 py-3 text-right text-[#006041]">
+                        {fmtKgCell(resumeTable.grandTotal.stoKg)}
+                      </td>
+                      <td className={cn('px-3 py-3 text-right', resumeTable.grandTotal.diffQty > 0 ? 'text-rose-700' : 'text-[#787470]')}>
+                        {resumeTable.grandTotal.diffQty === 0 ? '—' : fmtQtyCell(resumeTable.grandTotal.diffQty)}
+                      </td>
+                      <td className={cn('pl-3 pr-5 py-3 text-right', resumeTable.grandTotal.diffKg > 0 ? 'text-rose-700' : 'text-[#787470]')}>
+                        {resumeTable.grandTotal.diffKg === 0 ? '—' : fmtKgCell(resumeTable.grandTotal.diffKg)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {/* RIGHT ZONE: Executive Akurasi STO Spotlight */}
+              <div className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-[#efece6] bg-gradient-to-br from-[#fcfcfb] via-white to-[#f2f7f5] px-5 py-4 flex flex-col justify-between gap-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#6e6b66]">
+                    Akurasi STO
+                  </span>
+                  <span
+                    className={cn(
+                      'text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border',
+                      accuracyBadge.cls
+                    )}
+                  >
+                    {accuracyBadge.label}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {accuracyMetrics.map((m) => {
+                    const widthPct = Math.max(0, Math.min(100, m.pct));
+                    return (
+                      <div key={m.key} className="space-y-1.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[11.5px] font-bold text-[#1a4034]">{m.label}</span>
+                            <span className="ml-2 text-[10.5px] font-medium text-[#787470] font-tabular">
+                              {m.detail}
+                            </span>
+                          </div>
+                          <span
+                            className={cn(
+                              'text-[15px] font-extrabold font-tabular tracking-tight shrink-0',
+                              accTone(m.pct)
+                            )}
+                          >
+                            {fmtAccCell(m.pct)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[#ebe8e1] overflow-hidden">
+                          <div
+                            className={cn('h-full rounded-full transition-all duration-300', accBarTone(m.pct))}
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 4. Customizable Grid Container for 4 Charts */}
       <div className="grid grid-cols-12 gap-3.5">
@@ -2415,9 +2882,11 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
           id="chart-sto-period-trend"
           title="Perbandingan STO per Periode"
           subtitle={
-            selectedGudang !== 'ALL'
-              ? `Tren komparasi hasil STO antar periode untuk ${selectedGudang}`
-              : 'Tren komparasi hasil sensus fisik antar periode STO yang telah di-upload'
+            activePeriodLocation !== 'ALL'
+              ? `Tren komparasi hasil STO antar periode untuk ${activePeriodLocation}`
+              : locationScope === 'subcont'
+              ? 'Tren komparasi hasil sensus fisik Subcont antar periode STO'
+              : 'Tren komparasi hasil sensus fisik Gudang antar periode STO yang telah di-upload'
           }
           icon={History}
           width={cards.find((c) => c.id === 'chart-sto-period-trend')?.width || 'col-span-12'}
@@ -2428,12 +2897,20 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
           onMoveLeft={() => handleMove(4, 'left')}
           onMoveRight={() => handleMove(4, 'right')}
           badge={
-            <span className="text-[10.5px] font-tabular bg-[#e7f0ee] text-[#006041] font-bold px-2.5 py-0.5 rounded-full border border-[#006041]/20">
-              {stoPeriods.length} Periode
-            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-[10.5px] font-tabular bg-[#e7f0ee] text-[#006041] font-bold px-2.5 py-0.5 rounded-full border border-[#006041]/20">
+                {periodStatsList.length} Periode
+              </span>
+              {isLoadingPeriods && periodStatsList.length > 0 && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#59575c] bg-[#f4f2ef] px-2 py-0.5 rounded-full border border-[#e6e2db]">
+                  <span className="h-2.5 w-2.5 border-[1.5px] border-[#006041] border-t-transparent rounded-full animate-spin" />
+                  Sinkronisasi riwayat...
+                </span>
+              )}
+            </div>
           }
           headerAction={
-            <div className="flex flex-wrap items-center gap-1 bg-[#f4f2ef] p-1 rounded-full border border-[#e6e2db] text-[11px]">
+            <div className="flex flex-wrap items-center gap-0.5 bg-[#f4f2ef] p-0.5 rounded-full border border-[#ebe7df] text-[11px]">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -2450,10 +2927,10 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                     type="button"
                     onClick={() => setPeriodMetric(tab.id)}
                     className={cn(
-                      'px-3 py-1 rounded-full font-bold transition-all duration-150 cursor-pointer whitespace-nowrap',
+                      'px-2.5 py-1 rounded-full font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap',
                       isActive
-                        ? 'bg-[#006041] text-white shadow-xs'
-                        : 'text-[#59575c] hover:text-[#1a4034] hover:bg-white/75'
+                        ? 'bg-[#006041] text-white shadow-2xs'
+                        : 'text-[#6e6b66] hover:text-[#1a4034]'
                     )}
                   >
                     {tab.label}
@@ -2466,37 +2943,35 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
           {(expanded) => {
             const legendItems =
               periodMetric === 'accuracy'
-                ? [{ label: 'Tren Persentase Akurasi STO (%)', dot: 'rounded-full h-2 w-3.5 bg-[#879434]', text: 'text-[#5f6c1e]' }]
+                ? [{ label: 'Akurasi STO (%)', dot: 'rounded-full h-1.5 w-3.5 bg-[#8d9b37]', text: 'text-[#5f6c1e]' }]
                 : [
                     {
                       label:
                         periodMetric === 'qty'
                           ? `Stock SAP (${qtyUnit})`
                           : periodMetric === 'item'
-                          ? 'Total Item Disensus'
+                          ? 'Total Item'
                           : 'Stock SAP (Ton)',
-                      dot: 'rounded-sm h-2.5 w-2.5 bg-[#949088]',
-                      text: 'text-[#59575c]',
+                      dot: 'rounded-full h-2 w-2 bg-[#d3cec4]',
+                      text: 'text-[#6e6b66]',
                     },
                     {
                       label:
                         periodMetric === 'qty'
                           ? `Actual Sensus (${qtyUnit})`
                           : periodMetric === 'item'
-                          ? 'Item Sesuai (Akurat)'
+                          ? 'Item Sesuai'
                           : 'Actual Sensus (Ton)',
-                      dot: 'rounded-sm h-2.5 w-2.5 bg-[#006041]',
-                      text: 'text-[#006041]',
+                      dot: 'rounded-full h-2 w-2 bg-[#006041]',
+                      text: 'text-[#1a4034]',
                     },
                     ...(periodMetric === 'all'
-                      ? [{ label: 'Akurasi STO (%)', dot: 'rounded-full h-2 w-3.5 bg-[#879434]', text: 'text-[#5f6c1e]' }]
+                      ? [{ label: 'Akurasi STO (%)', dot: 'rounded-full h-1.5 w-3.5 bg-[#8d9b37]', text: 'text-[#5f6c1e]' }]
                       : []),
                   ];
 
-            const periodGridCols =
-              periodStatsList.length === 1
-                ? 'grid-cols-1 max-w-md'
-                : periodStatsList.length === 2
+            const periodStripCols =
+              periodStatsList.length === 2
                 ? 'grid-cols-1 sm:grid-cols-2'
                 : periodStatsList.length === 3
                 ? 'grid-cols-1 sm:grid-cols-3'
@@ -2504,28 +2979,28 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
 
             return (
               <div className="flex flex-col justify-between h-full w-full">
-                {/* Single Clean Top Sub-legend */}
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                {/* Minimal Inline Sub-legend */}
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
                   <div className="flex flex-wrap items-center gap-4">
                     {legendItems.map((item) => (
-                      <div key={item.label} className={cn('inline-flex items-center gap-1.5 text-xs font-semibold', item.text)}>
+                      <div key={item.label} className={cn('inline-flex items-center gap-1.5 text-[11px] font-medium', item.text)}>
                         <span className={cn('shrink-0', item.dot)} />
                         <span>{item.label}</span>
                       </div>
                     ))}
                   </div>
 
-                  {selectedGudang !== 'ALL' && (
-                    <div className="inline-flex items-center gap-1 text-[11px] font-tabular font-semibold text-[#006041] bg-[#e7f0ee] px-2.5 py-0.5 rounded-full border border-[#006041]/20">
-                      <span>Filter Gudang:</span>
-                      <span className="font-bold">{selectedGudang}</span>
+                  {activePeriodLocation !== 'ALL' && (
+                    <div className="inline-flex items-center gap-1 text-[10.5px] font-tabular font-semibold text-[#006041] bg-[#e7f0ee] px-2.5 py-0.5 rounded-full border border-[#006041]/15">
+                      <span>{locationScope === 'subcont' ? 'Subcont:' : 'Gudang:'}</span>
+                      <span className="font-bold">{activePeriodLocation}</span>
                     </div>
                   )}
                 </div>
 
                 {/* Chart container */}
-                <div className={cn('w-full', expanded ? 'flex-1 min-h-[420px]' : 'h-64 sm:h-72')}>
-                  {isLoadingPeriods ? (
+                <div className={cn('w-full', expanded ? 'flex-1 min-h-[400px]' : 'h-56 sm:h-60')}>
+                  {isLoadingPeriods && periodStatsList.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full text-[#787470] py-10">
                       <div className="h-6 w-6 border-2 border-[#006041] border-t-transparent rounded-full animate-spin mb-2" />
                       <p className="text-xs font-medium text-[#59575c]">
@@ -2541,7 +3016,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                     </div>
                   ) : (
                     <Bar
-                      key={`period-chart-${periodMetric}-${selectedGudang}-${periodStatsList.length}`}
+                      key={`period-chart-${periodMetric}-${locationScope}-${activePeriodLocation}-${materialFilter}-${periodStatsList.length}`}
                       data={periodChartData as any}
                       options={periodChartOptions as any}
                       plugins={[periodDataLabelsPlugin]}
@@ -2549,57 +3024,56 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                   )}
                 </div>
 
-                {/* Clean Period Summary Cards Strip */}
-                {periodStatsList.length > 0 && (
-                  <div className={cn('grid gap-3 pt-4 border-t border-[#efece6] mt-3', periodGridCols)}>
-                    {periodStatsList.map((stats) => {
-                      const isHigh = stats.accuracy >= 95;
-                      const isMed = stats.accuracy >= 85 && stats.accuracy < 95;
-
-                      return (
-                        <div
-                          key={stats.periodKey}
-                          className="rounded-[16px] bg-[#faf8f5] border border-[#e6e2db] p-3.5 hover:border-[#006041]/35 transition-colors"
-                        >
-                          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#efece6]">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Calendar className="h-3.5 w-3.5 text-[#006041] shrink-0" />
+                {/* Minimalist Full-Width Period Summary Strip */}
+                {periodStatsList.length === 1 ? (
+                  (() => {
+                    const stats = periodStatsList[0];
+                    const isHigh = stats.accuracy >= 95;
+                    const isMed = stats.accuracy >= 85 && stats.accuracy < 95;
+                    return (
+                      <div className="mt-3 pt-3.5 border-t border-[#efece6]">
+                        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 px-4 py-3 rounded-xl bg-[#faf9f7] border border-[#ece8e0]">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="h-7 w-7 rounded-lg bg-[#e7f0ee] text-[#006041] flex items-center justify-center shrink-0">
+                              <Calendar className="h-3.5 w-3.5" />
+                            </div>
+                            <div className="flex items-center gap-2 min-w-0">
                               <span className="text-xs font-bold text-[#1a4034] truncate">
                                 {stats.label}
                               </span>
+                              <span
+                                className={cn(
+                                  'text-[10.5px] font-tabular font-bold px-2 py-0.5 rounded-full border shrink-0',
+                                  isHigh
+                                    ? 'bg-[#e7f0ee] text-[#006041] border-[#006041]/20'
+                                    : isMed
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                                )}
+                              >
+                                Akurasi {stats.accuracy.toFixed(1)}%
+                              </span>
                             </div>
-                            <span
-                              className={cn(
-                                'text-[10.5px] font-tabular font-bold px-2.5 py-0.5 rounded-full border shrink-0',
-                                isHigh
-                                  ? 'bg-[#e7f0ee] text-[#006041] border-[#006041]/20'
-                                  : isMed
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200/80'
-                                  : 'bg-rose-50 text-rose-700 border-rose-200/80'
-                              )}
-                            >
-                              {stats.accuracy.toFixed(1)}%
-                            </span>
                           </div>
 
-                          <div className="grid grid-cols-3 gap-2 pt-2.5">
-                            <div className="min-w-0">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-y-2 sm:divide-x sm:divide-[#e6e2db] font-tabular">
+                            <div className="sm:px-4 first:sm:pl-0">
                               <span className="text-[10px] font-medium text-[#787470] block">Stock SAP</span>
-                              <span className="text-xs font-bold font-tabular text-[#222126] whitespace-nowrap">
+                              <span className="text-xs font-bold text-[#222126]">
                                 {formatTon(stats.sapTon)} T
                               </span>
                             </div>
-                            <div className="min-w-0">
-                              <span className="text-[10px] font-medium text-[#787470] block">Actual</span>
-                              <span className="text-xs font-bold font-tabular text-[#006041] whitespace-nowrap">
+                            <div className="sm:px-4">
+                              <span className="text-[10px] font-medium text-[#787470] block">Actual Sensus</span>
+                              <span className="text-xs font-bold text-[#006041]">
                                 {formatTon(stats.actualTon)} T
                               </span>
                             </div>
-                            <div className="min-w-0 text-right">
-                              <span className="text-[10px] font-medium text-[#787470] block">Selisih</span>
+                            <div className="sm:px-4">
+                              <span className="text-[10px] font-medium text-[#787470] block">Selisih Ton</span>
                               <span
                                 className={cn(
-                                  'text-xs font-bold font-tabular whitespace-nowrap',
+                                  'text-xs font-bold',
                                   stats.varianceTon < 0
                                     ? 'text-rose-600'
                                     : stats.varianceTon > 0
@@ -2611,12 +3085,118 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                                 {formatTon(stats.varianceTon, { decimals: 2 })} T
                               </span>
                             </div>
+                            <div className="sm:pl-4">
+                              <span className="text-[10px] font-medium text-[#787470] block">Item Sensus</span>
+                              <span className="text-xs font-bold text-[#1a4034]">
+                                {stats.matchingCount.toLocaleString('id-ID')}
+                                <span className="text-[#8a867e] font-medium">
+                                  /{stats.itemCount.toLocaleString('id-ID')}
+                                </span>
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      );
-                    })}
+                      </div>
+                    );
+                  })()
+                ) : periodStatsList.length > 1 ? (
+                  <div className="mt-3 pt-3.5 border-t border-[#efece6]">
+                    <div
+                      className={cn(
+                        'grid rounded-xl bg-[#faf9f7] border border-[#ece8e0] divide-y sm:divide-y-0 sm:divide-x divide-[#ebe7df] overflow-hidden',
+                        periodStripCols
+                      )}
+                    >
+                      {periodStatsList.map((stats, idx) => {
+                        const isHigh = stats.accuracy >= 95;
+                        const isMed = stats.accuracy >= 85 && stats.accuracy < 95;
+                        const isLatest = idx === periodStatsList.length - 1;
+                        const prevAcc = idx > 0 ? periodStatsList[idx - 1].accuracy : null;
+                        const accDelta = prevAcc !== null ? Number((stats.accuracy - prevAcc).toFixed(1)) : null;
+
+                        return (
+                          <div
+                            key={stats.periodKey}
+                            className={cn(
+                              'px-3.5 py-3 transition-colors',
+                              isLatest ? 'bg-[#f4f8f6]' : 'hover:bg-white/70'
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={cn(
+                                    'h-1.5 w-1.5 rounded-full shrink-0',
+                                    isLatest ? 'bg-[#006041]' : 'bg-[#c4bfb6]'
+                                  )}
+                                />
+                                <span className="text-[11.5px] font-bold text-[#1a4034] truncate">
+                                  {stats.label}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {accDelta !== null && accDelta !== 0 && (
+                                  <span
+                                    className={cn(
+                                      'text-[10px] font-tabular font-semibold',
+                                      accDelta > 0 ? 'text-[#006041]' : 'text-rose-600'
+                                    )}
+                                  >
+                                    {accDelta > 0 ? '+' : ''}
+                                    {accDelta.toFixed(1)}%
+                                  </span>
+                                )}
+                                <span
+                                  className={cn(
+                                    'text-[10.5px] font-tabular font-bold px-2 py-0.5 rounded-full border',
+                                    isHigh
+                                      ? 'bg-[#e7f0ee] text-[#006041] border-[#006041]/20'
+                                      : isMed
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                      : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                                  )}
+                                >
+                                  {stats.accuracy.toFixed(1)}%
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 font-tabular">
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-[#787470] block">SAP</span>
+                                <span className="text-[11.5px] font-semibold text-[#222126] whitespace-nowrap">
+                                  {formatTon(stats.sapTon)} T
+                                </span>
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-[10px] text-[#787470] block">Actual</span>
+                                <span className="text-[11.5px] font-bold text-[#006041] whitespace-nowrap">
+                                  {formatTon(stats.actualTon)} T
+                                </span>
+                              </div>
+                              <div className="min-w-0 text-right">
+                                <span className="text-[10px] text-[#787470] block">Selisih</span>
+                                <span
+                                  className={cn(
+                                    'text-[11.5px] font-bold whitespace-nowrap',
+                                    stats.varianceTon < 0
+                                      ? 'text-rose-600'
+                                      : stats.varianceTon > 0
+                                      ? 'text-amber-700'
+                                      : 'text-[#006041]'
+                                  )}
+                                >
+                                  {stats.varianceTon > 0 ? '+' : ''}
+                                  {formatTon(stats.varianceTon, { decimals: 2 })} T
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
+                ) : null}
               </div>
             );
           }}

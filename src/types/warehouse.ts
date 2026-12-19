@@ -492,6 +492,36 @@ export interface StockOpnameSummary {
   totalPlusTon: number;
 }
 
+export interface StockOpnameResumeRow {
+  status: STODifferenceStatus;
+  label: string;
+  itemCount: number;
+  sapQty: number;
+  sapKg: number;
+  stoQty: number;
+  stoKg: number;
+  diffQty: number;
+  diffKg: number;
+}
+
+export interface StockOpnameResumeTable {
+  rows: [StockOpnameResumeRow, StockOpnameResumeRow, StockOpnameResumeRow];
+  grandTotal: {
+    itemCount: number;
+    sapQty: number;
+    sapKg: number;
+    stoQty: number;
+    stoKg: number;
+    diffQty: number;
+    diffKg: number;
+  };
+  accuracy: {
+    itemPct: number;
+    qtyPct: number;
+    kgPct: number;
+  };
+}
+
 export interface StockOpnameGudangRecap {
   gudang: string;
   itemCount: number;
@@ -565,11 +595,16 @@ export interface StockOpnamePeriodMetrics {
   }>;
 }
 
+export interface StockOpnameScopeMetrics extends StockOpnamePeriodMetrics {
+  byCategory?: Partial<Record<'PIPE' | 'COIL_STRIP', StockOpnamePeriodMetrics>>;
+}
+
 export interface StockOpnamePeriodSummary extends StockOpnamePeriodMetrics {
   periodKey: string;
   label: string;
   lastUpdated: string;
   byCategory?: Partial<Record<'PIPE' | 'COIL_STRIP', StockOpnamePeriodMetrics>>;
+  byScope?: Partial<Record<'gudang' | 'subcont', StockOpnameScopeMetrics>>;
 }
 
 // ==========================================

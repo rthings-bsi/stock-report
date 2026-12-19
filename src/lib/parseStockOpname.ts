@@ -6,6 +6,8 @@
 import {
   StockOpnameItem,
   StockOpnameSummary,
+  StockOpnameResumeRow,
+  StockOpnameResumeTable,
   StockOpnameGudangRecap,
   StockOpnameSLocRecap,
   StockOpnamePeriodMetrics,
@@ -1101,6 +1103,121 @@ export function calculateSTOSummary(items: StockOpnameItem[]): StockOpnameSummar
 }
 
 /**
+ * Hitung tabel Resume STO sesuai format laporan resmi SPINDO:
+ * 3 baris status (Sel. Minus, Sel. Over, Sesuai) + GRAND TOTAL (selisih absolut) + AKURASI (ITEM, PCS, KG).
+ */
+export function calculateSTOResumeTable(items: StockOpnameItem[]): StockOpnameResumeTable {
+  const minusRow: StockOpnameResumeRow = {
+    status: 'SELISIH_MINUS',
+    label: 'Sel. Minus',
+    itemCount: 0,
+    sapQty: 0,
+    sapKg: 0,
+    stoQty: 0,
+    stoKg: 0,
+    diffQty: 0,
+    diffKg: 0,
+  };
+  const overRow: StockOpnameResumeRow = {
+    status: 'SELISIH_PLUS',
+    label: 'Sel. Over',
+    itemCount: 0,
+    sapQty: 0,
+    sapKg: 0,
+    stoQty: 0,
+    stoKg: 0,
+    diffQty: 0,
+    diffKg: 0,
+  };
+  const sesuaiRow: StockOpnameResumeRow = {
+    status: 'SESUAI',
+    label: 'Sesuai',
+    itemCount: 0,
+    sapQty: 0,
+    sapKg: 0,
+    stoQty: 0,
+    stoKg: 0,
+    diffQty: 0,
+    diffKg: 0,
+  };
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const sapQty = Number(item.sapFinalQty) || 0;
+    const stoQty = Number(item.actualFinalQty) || 0;
+    const weights = getItemWeights(item);
+    const sapKg = Math.abs(weights.sapWeightKg);
+    const stoKg = Math.abs(weights.actualWeightKg);
+
+    const target =
+      item.status === 'SELISIH_MINUS'
+        ? minusRow
+        : item.status === 'SELISIH_PLUS'
+        ? overRow
+        : sesuaiRow;
+
+    target.itemCount += 1;
+    target.sapQty += sapQty;
+    target.sapKg += sapKg;
+    target.stoQty += stoQty;
+    target.stoKg += stoKg;
+
+    if (item.status !== 'SESUAI') {
+      const diffQty = Math.abs(
+        item.differencesFinalQty !== undefined ? item.differencesFinalQty : stoQty - sapQty
+      );
+      const diffKg =
+        sapKg > 0 || stoKg > 0
+          ? Math.abs(stoKg - sapKg)
+          : Math.abs(weights.diffTon * 1000);
+      target.diffQty += diffQty;
+      target.diffKg += diffKg;
+    }
+  }
+
+  const rows: [StockOpnameResumeRow, StockOpnameResumeRow, StockOpnameResumeRow] = [
+    minusRow,
+    overRow,
+    sesuaiRow,
+  ];
+
+  const grandTotal = {
+    itemCount: minusRow.itemCount + overRow.itemCount + sesuaiRow.itemCount,
+    sapQty: minusRow.sapQty + overRow.sapQty + sesuaiRow.sapQty,
+    sapKg: minusRow.sapKg + overRow.sapKg + sesuaiRow.sapKg,
+    stoQty: minusRow.stoQty + overRow.stoQty + sesuaiRow.stoQty,
+    stoKg: minusRow.stoKg + overRow.stoKg + sesuaiRow.stoKg,
+    diffQty: minusRow.diffQty + overRow.diffQty,
+    diffKg: minusRow.diffKg + overRow.diffKg,
+  };
+
+  const itemPct =
+    grandTotal.itemCount > 0 ? (sesuaiRow.itemCount / grandTotal.itemCount) * 100 : 0;
+  const qtyPct =
+    grandTotal.sapQty > 0
+      ? Math.max(0, (1 - grandTotal.diffQty / grandTotal.sapQty) * 100)
+      : grandTotal.itemCount > 0 && grandTotal.diffQty === 0
+      ? 100
+      : 0;
+  const kgPct =
+    grandTotal.sapKg > 0
+      ? Math.max(0, (1 - grandTotal.diffKg / grandTotal.sapKg) * 100)
+      : grandTotal.itemCount > 0 && grandTotal.diffKg === 0
+      ? 100
+      : 0;
+
+  return {
+    rows,
+    grandTotal,
+    accuracy: {
+      itemPct,
+      qtyPct,
+      kgPct,
+    },
+  };
+}
+
+/**
  * Hitung ringkasan STO per Gudang (Gd.01 - Gd.14)
  */
 export function calculateSTOGudangRecap(items: StockOpnameItem[]): StockOpnameGudangRecap[] {
@@ -1399,8 +1516,34 @@ export function calculateSTOPeriodSummary(
 ): StockOpnamePeriodSummary {
   const normalized = items.map(normalizeStockOpnameItem);
   const allMetrics = buildSTOMetrics(normalized);
-  const pipeItems = normalized.filter((i) => !isCoilOrStripSTOItem(i));
-  const coilStripItems = normalized.filter(isCoilOrStripSTOItem);
+
+  const pipeItems: StockOpnameItem[] = [];
+  const coilStripItems: StockOpnameItem[] = [];
+  const gudangItems: StockOpnameItem[] = [];
+  const gudangPipeItems: StockOpnameItem[] = [];
+  const gudangCoilItems: StockOpnameItem[] = [];
+  const subcontItems: StockOpnameItem[] = [];
+  const subcontPipeItems: StockOpnameItem[] = [];
+  const subcontCoilItems: StockOpnameItem[] = [];
+
+  for (let i = 0; i < normalized.length; i++) {
+    const item = normalized[i];
+    const isCoil = isCoilOrStripSTOItem(item);
+    const isSub = isSubcontSTOItem(item);
+
+    if (isCoil) coilStripItems.push(item);
+    else pipeItems.push(item);
+
+    if (isSub) {
+      subcontItems.push(item);
+      if (isCoil) subcontCoilItems.push(item);
+      else subcontPipeItems.push(item);
+    } else {
+      gudangItems.push(item);
+      if (isCoil) gudangCoilItems.push(item);
+      else gudangPipeItems.push(item);
+    }
+  }
 
   // Format label periode: "17 Sep 2026", "19 Jul 2026", dst.
   let label = customLabel || '';
@@ -1431,6 +1574,22 @@ export function calculateSTOPeriodSummary(
     byCategory: {
       PIPE: buildSTOMetrics(pipeItems),
       COIL_STRIP: buildSTOMetrics(coilStripItems),
+    },
+    byScope: {
+      gudang: {
+        ...buildSTOMetrics(gudangItems),
+        byCategory: {
+          PIPE: buildSTOMetrics(gudangPipeItems),
+          COIL_STRIP: buildSTOMetrics(gudangCoilItems),
+        },
+      },
+      subcont: {
+        ...buildSTOMetrics(subcontItems),
+        byCategory: {
+          PIPE: buildSTOMetrics(subcontPipeItems),
+          COIL_STRIP: buildSTOMetrics(subcontCoilItems),
+        },
+      },
     },
   };
 }

@@ -65,6 +65,7 @@ import { BackupArchiveView } from '@/components/BackupArchiveView';
 import WeeklyAnalyticsView from '@/components/WeeklyAnalyticsView';
 import { clearWeeklyAnalyticsCache } from '@/lib/weeklyCache';
 import { clearProductivityCache } from '@/lib/productivityCache';
+import { clearStoHistoryCache } from '@/lib/stoHistoryCache';
 import { UploadModal } from '@/components/UploadModal';
 import {
   initialPipeCapacityData,
@@ -126,17 +127,17 @@ const VALID_TABS = [
 
 type TabType = (typeof VALID_TABS)[number];
 
-const STO_CHUNK_MAX_BYTES = 2_200_000;
-const STO_UPLOAD_CONCURRENCY = 3;
+const UPLOAD_CHUNK_MAX_BYTES = 2_200_000;
+const UPLOAD_CHUNK_CONCURRENCY = 3;
 
-function buildStoChunksBySize(stoData: StockOpnameItem[]): StockOpnameItem[][] {
-  const chunks: StockOpnameItem[][] = [];
-  let current: StockOpnameItem[] = [];
+function buildItemsChunksBySize<T>(items: T[], maxBytes = UPLOAD_CHUNK_MAX_BYTES): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
   let currentBytes = 2; // []
 
-  for (const item of stoData) {
+  for (const item of items) {
     const itemLen = JSON.stringify(item).length + 1;
-    if (current.length > 0 && currentBytes + itemLen > STO_CHUNK_MAX_BYTES) {
+    if (current.length > 0 && currentBytes + itemLen > maxBytes) {
       chunks.push(current);
       current = [];
       currentBytes = 2;
@@ -148,36 +149,31 @@ function buildStoChunksBySize(stoData: StockOpnameItem[]): StockOpnameItem[][] {
   return chunks;
 }
 
-async function postStoDataChunked(params: {
-  snapshotKey: string;
-  lastUpdated: string;
-  targetDate?: string;
-  stoData: StockOpnameItem[];
-  stoScopes?: STOScope[];
+/**
+ * Helper bersama upload chunked paralel (dipakai STO & Progres NC & Repair):
+ * Chunk 0 selalu dijalankan dulu (reset/delete di server), lalu chunk 1..K-1 dikirim paralel.
+ */
+async function postItemsChunkedParallel<T>(params: {
+  url: string;
+  items: T[];
+  progressLabel: string;
+  buildBody: (chunk: T[], chunkIndex: number, totalChunks: number) => Record<string, unknown>;
   onProgress?: (status: string) => void;
 }): Promise<{ ok: boolean; error?: string }> {
-  const { snapshotKey, lastUpdated, targetDate, stoData, stoScopes = ['all'], onProgress } = params;
-  const chunks = buildStoChunksBySize(stoData);
+  const { url, items, progressLabel, buildBody, onProgress } = params;
+  const chunks = buildItemsChunksBySize(items);
   const totalChunks = chunks.length;
   if (totalChunks === 0) return { ok: true };
 
   const uploadOne = async (chunkIndex: number): Promise<{ ok: boolean; error?: string }> => {
-    const stoRes = await fetch('/api/warehouse?module=sto', {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        snapshotKey,
-        lastUpdated,
-        targetDate,
-        chunkIndex,
-        totalChunks,
-        stoScopes: chunkIndex === 0 ? stoScopes : undefined,
-        stoData: chunks[chunkIndex],
-      }),
+      body: JSON.stringify(buildBody(chunks[chunkIndex], chunkIndex, totalChunks)),
     });
-    const stoJson = await stoRes.json().catch(() => null);
-    if (!stoRes.ok || !stoJson?.success) {
-      const errText = stoJson?.error || `HTTP ${stoRes.status}`;
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      const errText = json?.error || `HTTP ${res.status}`;
       return {
         ok: false,
         error: totalChunks > 1 ? `${errText} (bagian ${chunkIndex + 1}/${totalChunks})` : errText,
@@ -186,12 +182,7 @@ async function postStoDataChunked(params: {
     return { ok: true };
   };
 
-  // Chunk 0 wajib selesai dulu agar server mereset snapshot lama sebelum chunk berikutnya append
-  onProgress?.(
-    totalChunks > 1
-      ? `Menyimpan data Stock Opname (1/${totalChunks})...`
-      : 'Menyimpan data Stock Opname (STO)...'
-  );
+  onProgress?.(totalChunks > 1 ? `${progressLabel} (1/${totalChunks})...` : `${progressLabel}...`);
   const firstRes = await uploadOne(0);
   if (!firstRes.ok || totalChunks === 1) return firstRes;
 
@@ -208,15 +199,41 @@ async function postStoDataChunked(params: {
         return;
       }
       completed++;
-      onProgress?.(`Menyimpan data Stock Opname (${completed}/${totalChunks})...`);
+      onProgress?.(`${progressLabel} (${completed}/${totalChunks})...`);
     }
   };
 
   await Promise.all(
-    Array.from({ length: Math.min(STO_UPLOAD_CONCURRENCY, totalChunks - 1) }, worker)
+    Array.from({ length: Math.min(UPLOAD_CHUNK_CONCURRENCY, totalChunks - 1) }, worker)
   );
 
   return firstError ? { ok: false, error: firstError } : { ok: true };
+}
+
+async function postStoDataChunked(params: {
+  snapshotKey: string;
+  lastUpdated: string;
+  targetDate?: string;
+  stoData: StockOpnameItem[];
+  stoScopes?: STOScope[];
+  onProgress?: (status: string) => void;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { snapshotKey, lastUpdated, targetDate, stoData, stoScopes = ['all'], onProgress } = params;
+  return postItemsChunkedParallel({
+    url: '/api/warehouse?module=sto',
+    items: stoData,
+    progressLabel: 'Menyimpan data Stock Opname',
+    buildBody: (chunk, chunkIndex, totalChunks) => ({
+      snapshotKey,
+      lastUpdated,
+      targetDate,
+      chunkIndex,
+      totalChunks,
+      stoScopes: chunkIndex === 0 ? stoScopes : undefined,
+      stoData: chunk,
+    }),
+    onProgress,
+  });
 }
 
 export default function Home() {
@@ -253,6 +270,7 @@ export default function Home() {
   const [isUploadOpen, setIsUploadOpen] = useState<boolean>(false);
   const [productivityRefreshKey, setProductivityRefreshKey] = useState<number>(0);
   const [weeklyRefreshKey, setWeeklyRefreshKey] = useState<number>(0);
+  const [stoHistoryRefreshKey, setStoHistoryRefreshKey] = useState<number>(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const [isCustomizingLayout, setIsCustomizingLayout] = useState<boolean>(false);
@@ -452,7 +470,9 @@ export default function Home() {
     setIsCustomizingLayout(false);
     clearWeeklyAnalyticsCache();
     clearProductivityCache();
+    clearStoHistoryCache();
     setWeeklyRefreshKey((prev) => prev + 1);
+    setStoHistoryRefreshKey((prev) => prev + 1);
     try {
       const keysToClear = [
         'spindo_auth_session',
@@ -1228,82 +1248,96 @@ export default function Home() {
 
       await Promise.all(stage1Tasks);
 
-      // Tahap 2: Modul terpisah berukuran besar (STO, Audit SLoc, dan Progres NC per chunk)
+      // Tahap 2 (Paralel): Modul terpisah berukuran besar (STO, Audit SLoc, dan Progres NC chunked paralel)
+      const stage2Tasks: Promise<void>[] = [];
+
       if (hasSTO && newState.stoData && newState.stoData.length > 0) {
-        const stoSave = await postStoDataChunked({
-          snapshotKey,
-          lastUpdated: nowStr,
-          targetDate: newState.targetDate,
-          stoData: newState.stoData,
-          stoScopes,
-          onProgress,
-        });
-        if (!stoSave.ok) {
-          syncErrors.push(`Gagal menyimpan data STO: ${stoSave.error}`);
-        } else if (!isFullStoReplace && !isSameSnapshot) {
-          try {
-            const refreshRes = await fetch(`/api/warehouse?module=sto&key=${encodeURIComponent(snapshotKey)}`, {
-              cache: 'no-store',
-            });
-            const refreshJson = await refreshRes.json().catch(() => null);
-            if (refreshRes.ok && Array.isArray(refreshJson?.stoData) && refreshJson.stoData.length > 0) {
-              setStoData(refreshJson.stoData);
-            }
-          } catch {}
-        }
-      }
-
-      if (hasAuditSLoc && newState.auditSLocData && newState.auditSLocData.length > 0) {
-        onProgress?.('Menyimpan data Audit SLoc...');
-        const auditRes = await fetch('/api/warehouse?module=audit_sloc', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            snapshotKey,
-            lastUpdated: nowStr,
-            targetDate: newState.targetDate,
-            auditSLocData: newState.auditSLocData,
-          }),
-        });
-        const auditJson = await auditRes.json().catch(() => null);
-        if (!auditRes.ok || !auditJson?.success) {
-          syncErrors.push(`Gagal menyimpan data Audit SLoc: ${auditJson?.error || `HTTP ${auditRes.status}`}`);
-        }
-      }
-
-      // Jika data Progres NC & Repair diunggah, kirim terpisah per chunk agar aman dari limit payload 4.5MB Vercel
-      if (hasProgressNC && newState.ncProgressData && newState.ncProgressData.length > 0) {
-        const NC_CHUNK_SIZE = 1000;
-        const totalChunks = Math.ceil(newState.ncProgressData.length / NC_CHUNK_SIZE);
-        for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-          onProgress?.(`Menyimpan Progres NC & Repair (${chunkIndex + 1}/${totalChunks})...`);
-          const chunk = newState.ncProgressData.slice(
-            chunkIndex * NC_CHUNK_SIZE,
-            (chunkIndex + 1) * NC_CHUNK_SIZE
-          );
-          const ncRes = await fetch('/api/warehouse?module=nc_progress', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const stoPayload = newState.stoData;
+        stage2Tasks.push(
+          (async () => {
+            const stoSave = await postStoDataChunked({
               snapshotKey,
               lastUpdated: nowStr,
               targetDate: newState.targetDate,
-              chunkIndex,
-              totalChunks,
-              ncProgressData: chunk,
-            }),
-          });
-          const ncJson = await ncRes.json().catch(() => null);
-          if (!ncRes.ok || !ncJson?.success) {
-            const errText = ncJson?.error || `HTTP ${ncRes.status}`;
-            syncErrors.push(`Gagal menyimpan data Progres NC & Repair ke server (bagian ${chunkIndex + 1}/${totalChunks}): ${errText}`);
-            break;
-          }
-        }
+              stoData: stoPayload,
+              stoScopes,
+              onProgress,
+            });
+            if (!stoSave.ok) {
+              syncErrors.push(`Gagal menyimpan data STO: ${stoSave.error}`);
+            } else if (!isFullStoReplace && !isSameSnapshot) {
+              try {
+                const refreshRes = await fetch(`/api/warehouse?module=sto&key=${encodeURIComponent(snapshotKey)}`, {
+                  cache: 'no-store',
+                });
+                const refreshJson = await refreshRes.json().catch(() => null);
+                if (refreshRes.ok && Array.isArray(refreshJson?.stoData) && refreshJson.stoData.length > 0) {
+                  setStoData(refreshJson.stoData);
+                }
+              } catch {}
+            }
+          })()
+        );
+      }
+
+      if (hasAuditSLoc && newState.auditSLocData && newState.auditSLocData.length > 0) {
+        const auditPayload = newState.auditSLocData;
+        stage2Tasks.push(
+          (async () => {
+            onProgress?.('Menyimpan data Audit SLoc...');
+            const auditRes = await fetch('/api/warehouse?module=audit_sloc', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                snapshotKey,
+                lastUpdated: nowStr,
+                targetDate: newState.targetDate,
+                auditSLocData: auditPayload,
+              }),
+            });
+            const auditJson = await auditRes.json().catch(() => null);
+            if (!auditRes.ok || !auditJson?.success) {
+              syncErrors.push(`Gagal menyimpan data Audit SLoc: ${auditJson?.error || `HTTP ${auditRes.status}`}`);
+            }
+          })()
+        );
+      }
+
+      if (hasProgressNC && newState.ncProgressData && newState.ncProgressData.length > 0) {
+        const ncPayload = newState.ncProgressData;
+        stage2Tasks.push(
+          (async () => {
+            const ncSave = await postItemsChunkedParallel({
+              url: '/api/warehouse?module=nc_progress',
+              items: ncPayload,
+              progressLabel: 'Menyimpan Progres NC & Repair',
+              buildBody: (chunk, chunkIndex, totalChunks) => ({
+                snapshotKey,
+                lastUpdated: nowStr,
+                targetDate: newState.targetDate,
+                chunkIndex,
+                totalChunks,
+                ncProgressData: chunk,
+              }),
+              onProgress,
+            });
+            if (!ncSave.ok) {
+              syncErrors.push(`Gagal menyimpan data Progres NC & Repair ke server: ${ncSave.error}`);
+            }
+          })()
+        );
+      }
+
+      if (stage2Tasks.length > 0) {
+        await Promise.all(stage2Tasks);
       }
 
       clearWeeklyAnalyticsCache();
       setWeeklyRefreshKey((prev) => prev + 1);
+      if (hasSTO) {
+        clearStoHistoryCache();
+        setStoHistoryRefreshKey((prev) => prev + 1);
+      }
 
       // 2. Cache snapshot key dan state ke LocalStorage (Diisolasi agar aman dari QuotaExceededError)
       try {
@@ -1356,6 +1390,8 @@ export default function Home() {
       setProductivityRefreshKey((prev) => prev + 1);
       clearWeeklyAnalyticsCache();
       setWeeklyRefreshKey((prev) => prev + 1);
+      clearStoHistoryCache();
+      setStoHistoryRefreshKey((prev) => prev + 1);
     } catch (err) {
       console.error('Failed to reset warehouse and productivity data:', err);
     }
@@ -1424,6 +1460,8 @@ export default function Home() {
         }
         clearWeeklyAnalyticsCache();
         setWeeklyRefreshKey((prev) => prev + 1);
+        clearStoHistoryCache();
+        setStoHistoryRefreshKey((prev) => prev + 1);
 
         const altKey = key.startsWith('snap_') ? key.replace('snap_', '') : `snap_${key}`;
         const listRes = await fetch('/api/warehouse?list=true', { cache: 'no-store' });
@@ -2412,6 +2450,8 @@ export default function Home() {
                 data={stoData}
                 isCustomizing={canCustomizeLayout ? isCustomizingLayout : false}
                 targetDate={lastUpdated}
+                snapshotKey={selectedSnapshotKey !== 'latest' ? selectedSnapshotKey : undefined}
+                historyRefreshKey={stoHistoryRefreshKey}
                 onDataUpdate={async (newData) => {
                   setStoData(newData);
                   setIsCustomData(true);
@@ -2445,6 +2485,9 @@ export default function Home() {
                     });
                     if (!stoSave.ok) {
                       console.error('Server save error for STO update:', stoSave.error);
+                    } else {
+                      clearStoHistoryCache();
+                      setStoHistoryRefreshKey((prev) => prev + 1);
                     }
 
                     // Cache ke LocalStorage secara terpisah (aman dari QuotaExceededError)
@@ -2690,6 +2733,8 @@ export default function Home() {
                   setProductivityRefreshKey((prev) => prev + 1);
                   clearWeeklyAnalyticsCache();
                   setWeeklyRefreshKey((prev) => prev + 1);
+                  clearStoHistoryCache();
+                  setStoHistoryRefreshKey((prev) => prev + 1);
                   try {
                     const listRes = await fetch('/api/warehouse?list=true', { cache: 'no-store' });
                     const listJson = await listRes.json().catch(() => null);

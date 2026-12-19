@@ -2,7 +2,13 @@
 
 import React, { useState, useRef } from 'react';
 import { Upload, FileSpreadsheet, X, CheckCircle2, AlertCircle, Loader2, Calendar, Clock } from 'lucide-react';
-import { readExcelFile, readExcelFileRawMatrix, parseExcelFiles, ParsedWarehouseState } from '../lib/parser';
+import {
+  parseWorkbookFromFile,
+  extractRowsFromWorkbook,
+  extractRawMatrixFromWorkbook,
+  parseExcelFiles,
+  ParsedWarehouseState,
+} from '../lib/parser';
 import { parseDamagedPackagingFile } from '../lib/parseDamagedPackaging';
 import { parseIncomingPackagingFile } from '../lib/parseIncomingPackaging';
 import { parseNCProgressRows } from '../lib/parseNCProgress';
@@ -239,6 +245,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     setIsLoading(true);
     setUploadStatus('Membaca & memproses file Excel...');
     setErrorMsg(null);
+    // Beri 1 frame agar indikator loading langsung tampil sebelum parsing Excel
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     try {
       let pipeRows: Record<string, unknown>[] = [];
@@ -250,109 +258,136 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       let stoSubcontRawMatrix: unknown[][] = [];
       let stoSubcontPipeRawMatrix: unknown[][] = [];
       let auditSLocRawMatrix: unknown[][] = [];
+      let mb51Workbook: Awaited<ReturnType<typeof parseWorkbookFromFile>> | null = null;
 
-      // 1. Baca tiap file secara terisolasi agar error spesifik file terlihat jelas
-      // Cek apakah user memilih file yang sama untuk slot Pipa dan Coil
+      // 1. Baca seluruh file terpilih secara paralel dan parse tiap workbook HANYA SEKALI
       const isSameFileForPipeAndCoil = Boolean(
         pipeFile && coilFile &&
         (pipeFile === coilFile || (pipeFile.name === coilFile.name && pipeFile.size === coilFile.size))
       );
 
+      const readTasks: Promise<void>[] = [];
+
       if (pipeFile && canUploadPipe) {
-        try {
-          const sheetPipa = await readExcelFile(pipeFile, 'pipa');
-          if (sheetPipa.length > 0) {
-            pipeRows = sheetPipa;
-          } else {
-            pipeRows = await readExcelFile(pipeFile);
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(pipeFile);
+            pipeRows = extractRowsFromWorkbook(wb, 'pipa', true);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data Pipa (${pipeFile.name}): ${m}`);
           }
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data Pipa (${pipeFile.name}): ${m}`);
-        }
+        })());
       }
 
       if (coilFile && canUploadCoil && !isSameFileForPipeAndCoil) {
-        try {
-          const sheetCoil = await readExcelFile(coilFile, 'coil');
-          if (sheetCoil.length > 0) {
-            coilRows = sheetCoil;
-          } else {
-            coilRows = await readExcelFile(coilFile);
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(coilFile);
+            coilRows = extractRowsFromWorkbook(wb, 'coil', true);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data Coil (${coilFile.name}): ${m}`);
           }
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data Coil (${coilFile.name}): ${m}`);
-        }
+        })());
       }
 
       if (looFile && canUploadLoo) {
-        try {
-          const sheetLoo = await readExcelFile(looFile, 'loo');
-          if (sheetLoo.length > 0) {
-            looRows = sheetLoo;
-          } else {
-            looRows = await readExcelFile(looFile);
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(looFile);
+            looRows = extractRowsFromWorkbook(wb, 'loo', true);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data LOO (${looFile.name}): ${m}`);
           }
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data LOO (${looFile.name}): ${m}`);
-        }
+        })());
       }
 
       if (packagingFile && canUploadDamagedPkg) {
-        try {
-          packagingRows = await readExcelFile(packagingFile);
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Packaging Rusak (${packagingFile.name}): ${m}`);
-        }
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(packagingFile);
+            packagingRows = extractRowsFromWorkbook(wb);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Packaging Rusak (${packagingFile.name}): ${m}`);
+          }
+        })());
       }
 
       if (incomingFile && canUploadIncomingPkg) {
-        try {
-          incomingRows = await readExcelFile(incomingFile);
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Incoming Packaging (${incomingFile.name}): ${m}`);
-        }
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(incomingFile);
+            incomingRows = extractRowsFromWorkbook(wb);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Incoming Packaging (${incomingFile.name}): ${m}`);
+          }
+        })());
       }
 
       if (stoFile && canUploadSTO) {
-        try {
-          stoRawMatrix = await readExcelFileRawMatrix(stoFile);
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data Stock Opname (${stoFile.name}): ${m}`);
-        }
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(stoFile);
+            stoRawMatrix = extractRawMatrixFromWorkbook(wb);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data Stock Opname (${stoFile.name}): ${m}`);
+          }
+        })());
       }
 
       if (stoSubcontFile && canUploadSTO) {
-        try {
-          stoSubcontRawMatrix = await readExcelFileRawMatrix(stoSubcontFile);
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data Stock Opname Subcont Coil & Strip (${stoSubcontFile.name}): ${m}`);
-        }
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(stoSubcontFile);
+            stoSubcontRawMatrix = extractRawMatrixFromWorkbook(wb);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data Stock Opname Subcont Coil & Strip (${stoSubcontFile.name}): ${m}`);
+          }
+        })());
       }
 
       if (stoSubcontPipeFile && canUploadSTO) {
-        try {
-          stoSubcontPipeRawMatrix = await readExcelFileRawMatrix(stoSubcontPipeFile);
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data Stock Opname Subcont Pipa (${stoSubcontPipeFile.name}): ${m}`);
-        }
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(stoSubcontPipeFile);
+            stoSubcontPipeRawMatrix = extractRawMatrixFromWorkbook(wb);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data Stock Opname Subcont Pipa (${stoSubcontPipeFile.name}): ${m}`);
+          }
+        })());
       }
 
       if (auditSLocFile && canUploadAuditSLoc) {
-        try {
-          auditSLocRawMatrix = await readExcelFileRawMatrix(auditSLocFile);
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File Data Audit SLoc (${auditSLocFile.name}): ${m}`);
-        }
+        readTasks.push((async () => {
+          try {
+            const wb = await parseWorkbookFromFile(auditSLocFile);
+            auditSLocRawMatrix = extractRawMatrixFromWorkbook(wb);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File Data Audit SLoc (${auditSLocFile.name}): ${m}`);
+          }
+        })());
       }
+
+      if (mb51File && canUploadMB51) {
+        readTasks.push((async () => {
+          try {
+            mb51Workbook = await parseWorkbookFromFile(mb51File);
+          } catch (e: unknown) {
+            const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
+            throw new Error(`File SAP MB51 (${mb51File.name}): ${m}`);
+          }
+        })());
+      }
+
+      await Promise.all(readTasks);
 
       // 2. Parse struktur data (otomatis segregasi pipe vs coil jika 1 file zppshstock diupload di slot pipa)
       let parsedResult: ParsedWarehouseState;
@@ -487,21 +522,24 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         }
       }
 
-      // Ekstraksi Terpadu File SAP MB51 (Progres NC, Repair & Produktivitas Gudang)
-      if (mb51File && canUploadMB51) {
+      // Ekstraksi Terpadu File SAP MB51 (Progres NC, Repair & Produktivitas Gudang) dari workbook yang sudah di-parse sekali
+      if (mb51File && canUploadMB51 && mb51Workbook) {
         let mb51Rows: Record<string, unknown>[] = [];
         let mb51RawMatrix: unknown[][] = [];
 
-        try {
-          const [rows, matrix] = await Promise.all([
-            canUploadProgressNC ? readExcelFile(mb51File).catch(() => []) : Promise.resolve([]),
-            canUploadProductivity ? readExcelFileRawMatrix(mb51File, 'mb51').catch(() => []) : Promise.resolve([]),
-          ]);
-          mb51Rows = rows;
-          mb51RawMatrix = matrix;
-        } catch (e: unknown) {
-          const m = e instanceof Error ? e.message : 'Format file tidak dapat dibaca';
-          throw new Error(`File SAP MB51 (${mb51File.name}): ${m}`);
+        if (canUploadProgressNC) {
+          try {
+            mb51Rows = extractRowsFromWorkbook(mb51Workbook);
+          } catch {
+            mb51Rows = [];
+          }
+        }
+        if (canUploadProductivity) {
+          try {
+            mb51RawMatrix = extractRawMatrixFromWorkbook(mb51Workbook, 'mb51');
+          } catch {
+            mb51RawMatrix = [];
+          }
         }
 
         let hasExtractedAny = false;
@@ -538,7 +576,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
           if (!parsedMB51) {
             try {
-              const fallbackMatrix = await readExcelFileRawMatrix(mb51File);
+              const fallbackMatrix = extractRawMatrixFromWorkbook(mb51Workbook);
               parsedMB51 = tryParseProductivity(fallbackMatrix);
               if (parsedMB51) prodFailReason = null;
             } catch (e2: unknown) {

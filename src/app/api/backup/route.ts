@@ -16,6 +16,7 @@ import {
   saveNormalizedSnapshotToSupabase,
 } from '@/lib/supabaseNormalized';
 import { extractMonthFromDateStr } from '@/lib/monthlyBackupExport';
+import { invalidateStoHistoryCache } from '@/lib/stoHistoryServerCache';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -655,6 +656,10 @@ export async function DELETE(request: Request) {
         deletedKeys = Array.from(new Set([...deletedKeys, ...supaRes.deletedKeys])).sort();
         snapshotsCount = Math.max(snapshotsCount, deletedKeys.length);
       }
+
+      if (deletedKeys.length > 0) {
+        await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null, deletedKeys);
+      }
     }
 
     // 2. Hapus Data Produktivitas MB51 untuk bulan terkait
@@ -1130,6 +1135,10 @@ export async function POST(request: Request) {
             .insert([{ snapshot_key: snapshotKey, data_json: items }]);
           if (stoErr) throw stoErr;
         }
+      }
+
+      if (chunkIndex === 0) {
+        await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null, [snapshotKey]);
       }
 
       return NextResponse.json({
