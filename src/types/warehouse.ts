@@ -434,6 +434,10 @@ export const GUDANG_SLOC_CODES: Record<string, string> = {
 
 export type STODifferenceStatus = 'SESUAI' | 'SELISIH_MINUS' | 'SELISIH_PLUS';
 
+export type STOMaterialType = 'PIPE' | 'COIL' | 'STRIP';
+
+export type STOMaterialCategoryFilter = 'ALL' | 'PIPE' | 'COIL_STRIP';
+
 export interface StockOpnameItem {
   id: string;
   labelId: string;
@@ -442,6 +446,7 @@ export interface StockOpnameItem {
   gudang: string;               // Hasil normalisasi SLoc: Gd.01 - Gd.14
   material: string;
   materialDescription?: string;
+  materialType?: STOMaterialType; // Klasifikasi otomatis: Pipa / Coil / Strip
   ukuran?: string;              // Ekstraksi dimensi pipa (tebal, dia, panjang)
   batch: string;
   sapInitialQty: number;        // Stock SAP awal (kolom SAP awal)
@@ -529,10 +534,7 @@ export interface StockOpnameSLocRecap {
   actualItemCount?: number;
 }
 
-export interface StockOpnamePeriodSummary {
-  periodKey: string;
-  label: string;
-  lastUpdated: string;
+export interface StockOpnamePeriodMetrics {
   totalItems: number;
   matchingCount: number;
   minusCount: number;
@@ -556,6 +558,13 @@ export interface StockOpnamePeriodSummary {
     actualTon: number;
     varianceTon: number;
   }>;
+}
+
+export interface StockOpnamePeriodSummary extends StockOpnamePeriodMetrics {
+  periodKey: string;
+  label: string;
+  lastUpdated: string;
+  byCategory?: Partial<Record<'PIPE' | 'COIL_STRIP', StockOpnamePeriodMetrics>>;
 }
 
 // ==========================================

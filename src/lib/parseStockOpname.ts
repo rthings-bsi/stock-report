@@ -8,8 +8,10 @@ import {
   StockOpnameSummary,
   StockOpnameGudangRecap,
   StockOpnameSLocRecap,
+  StockOpnamePeriodMetrics,
   StockOpnamePeriodSummary,
   STODifferenceStatus,
+  STOMaterialType,
   ALL_SPINDO_GUDANGS,
 } from '@/types/warehouse';
 
@@ -97,17 +99,89 @@ export function parseSapWeight(val: unknown): number {
   return isNegative ? -num : num;
 }
 
+const PIPE_CODE_PREFIX_REGEX = /^(?:A2|A4|G1|G5|H1|H2|H3|J1|P3|U1|UA|UB|X[134ABCDFGHIJ]|Y[13ABCDEGH]|Z[15AC])/;
+
+function isSyntheticPipeDescription(desc: string, material: string): boolean {
+  if (!desc) return false;
+  const d = desc.toUpperCase().trim();
+  const m = material.toUpperCase().trim();
+  if (!d.startsWith('PIPA SPINDO ')) return false;
+  if (!m) return true;
+  return d === `PIPA SPINDO ${m}`;
+}
+
+/**
+ * Klasifikasi material STO menjadi Pipa, Coil, atau Strip
+ * berdasarkan deskripsi, prefix kode material standar SPINDO, dan fallback area SLoc (5F-5I).
+ */
+export function classifySTOMaterial(
+  material?: string,
+  desc?: string,
+  sloc?: string
+): STOMaterialType {
+  const m = String(material || '').toUpperCase().trim();
+  const rawDesc = String(desc || '').toUpperCase().trim();
+  const s = String(sloc || '').toUpperCase().trim();
+  const ignoreDesc = isSyntheticPipeDescription(rawDesc, m);
+
+  if (!ignoreDesc && rawDesc) {
+    const hasPipeWord =
+      rawDesc.includes('PIPA') ||
+      rawDesc.includes('PIPE') ||
+      rawDesc.includes('TUBING') ||
+      rawDesc.includes('HOLLOW') ||
+      rawDesc.includes('SCH40') ||
+      rawDesc.includes('SCH 40') ||
+      rawDesc.includes('GALV') ||
+      rawDesc.includes('BENTUK');
+    const hasStripWord = rawDesc.includes('STRIP') || rawDesc.includes('SLIT');
+    const hasCoilWord =
+      rawDesc.includes('COIL') ||
+      rawDesc.includes('HRC') ||
+      rawDesc.includes('CRC') ||
+      rawDesc.includes('SKP');
+
+    if (hasPipeWord && !hasCoilWord && !hasStripWord) return 'PIPE';
+    if (hasStripWord && !hasPipeWord) return 'STRIP';
+    if (hasCoilWord && !hasPipeWord) return 'COIL';
+  }
+
+  // Prefix kode material resmi SPINDO (selaras dengan parseMB51 & unfifo_coil)
+  if (/^C1[-_0-9]/.test(m) || m.startsWith('C-') || m.startsWith('J1-')) return 'COIL';
+  if (/^C[23][-_0-9]/.test(m) || m.startsWith('J2-')) return 'STRIP';
+  if (/^(?:R?S[12]?[-_]|S[12][0-9])/.test(m)) return 'STRIP';
+
+  if (PIPE_CODE_PREFIX_REGEX.test(m)) return 'PIPE';
+
+  // Fallback SLoc khusus gudang utama Coil/Strip (Gd.06 - Gd.09 tidak menyimpan pipa)
+  if (/(?:^|[\s/_\-])5[FGHI]/.test(s)) return 'COIL';
+
+  return 'PIPE';
+}
+
+export function isCoilOrStripSTOItem(item: Pick<StockOpnameItem, 'materialType' | 'material' | 'materialDescription' | 'sloc'>): boolean {
+  const type = item.materialType ?? classifySTOMaterial(item.material, item.materialDescription, item.sloc);
+  return type === 'COIL' || type === 'STRIP';
+}
+
 /**
  * Normalisasi SLoc ke Kode Gudang Spindo (Gd.01 - Gd.14)
+ * Untuk area Coil & Strip, 5G dipetakan ke Gd.08 dan 5H dipetakan ke Gd.09.
  */
-export function normalizeSLocGudang(sloc: string | undefined): string {
+export function normalizeSLocGudang(sloc: string | undefined, materialType?: STOMaterialType): string {
   if (!sloc) return 'Gd.01';
   const s = String(sloc).toUpperCase().trim();
 
-  // 5A* -> Gd.01 s/d 5N* -> Gd.14
-  const match5Letter = s.match(/^5([A-N])/);
+  // 5A* -> Gd.01 s/d 5N* -> Gd.14 (khusus Coil/Strip: 5G -> Gd.08, 5H -> Gd.09)
+  const match5Letter = s.match(/(?:^|[\s/_\-])5([A-N])/);
   if (match5Letter) {
-    const charCode = match5Letter[1].charCodeAt(0);
+    const letter = match5Letter[1];
+    if (materialType === 'COIL' || materialType === 'STRIP') {
+      if (letter === 'G') return 'Gd.08';
+      if (letter === 'H') return 'Gd.09';
+      if (letter === 'I') return 'Gd.09';
+    }
+    const charCode = letter.charCodeAt(0);
     const whNumber = charCode - 65 + 1; // 'A' = 65 -> 1
     return `Gd.${String(whNumber).padStart(2, '0')}`;
   }
@@ -307,8 +381,11 @@ export function parseStockOpnameFile(rawRows: unknown[][]): StockOpnameItem[] {
       diffSign = '(+)';
     }
 
-    const gudang = normalizeSLocGudang(rawSloc);
-    const uom = sapEomWeight > 0 ? 'Ton' : 'Btg';
+    const rawDesc = cellVal(idxDesc);
+    const materialType = classifySTOMaterial(rawMaterial, rawDesc, rawSloc);
+    const isCoilStrip = materialType === 'COIL' || materialType === 'STRIP';
+    const gudang = normalizeSLocGudang(rawSloc, materialType);
+    const uom = sapEomWeight > 0 ? 'Ton' : (isCoilStrip ? 'Roll' : 'Btg');
 
     // Estimasi KG / Ton selisih final (konsisten: bernilai negatif jika defisit, positif jika surplus)
     let kgDiffFinal = 0;
@@ -324,7 +401,7 @@ export function parseStockOpnameFile(rawRows: unknown[][]): StockOpnameItem[] {
         kgDiffFinal = differencesFinalQty * (kgIn / qtyIn);
       } else if (qtyOut > 0 && kgOut > 0) {
         kgDiffFinal = differencesFinalQty * (kgOut / qtyOut);
-      } else {
+      } else if (!isCoilStrip) {
         kgDiffFinal = differencesFinalQty * 2.5;
       }
     }
@@ -337,7 +414,11 @@ export function parseStockOpnameFile(rawRows: unknown[][]): StockOpnameItem[] {
       kgDiffFinal = 0;
     }
     const tonDiffFinal = kgDiffFinal / 1000;
-    const desc = cellVal(idxDesc) || `Pipa Spindo ${rawMaterial}`;
+    const defaultLabel = materialType === 'COIL' ? 'Coil' : materialType === 'STRIP' ? 'Strip' : 'Pipa';
+    const desc = rawDesc || `${defaultLabel} Spindo ${rawMaterial}`;
+    const ukuran = isCoilStrip
+      ? (desc.match(/(\d+[.,]?\d*)\s*x\s*(\d+[.,]?\d*)/i)?.[0].trim() || '-')
+      : extractPipeUkuran(rawMaterial, desc);
 
     result.push({
       id: `sto-${rawSloc}-${rawMaterial}-${rawBatch}-${i}`,
@@ -347,7 +428,8 @@ export function parseStockOpnameFile(rawRows: unknown[][]): StockOpnameItem[] {
       gudang,
       material: rawMaterial.toUpperCase(),
       materialDescription: desc,
-      ukuran: extractPipeUkuran(rawMaterial, desc),
+      materialType,
+      ukuran,
       batch: rawBatch.toUpperCase(),
       sapInitialQty,
       uom,
@@ -486,9 +568,26 @@ export function normalizeStockOpnameItem(item: StockOpnameItem): StockOpnameItem
   }
 
   const tonDiffFinal = kgDiffFinal / 1000;
+  const materialType = item.materialType ?? classifySTOMaterial(item.material, item.materialDescription, item.sloc);
+  const isCoilStrip = materialType === 'COIL' || materialType === 'STRIP';
+  const gudang = isCoilStrip ? normalizeSLocGudang(item.sloc, materialType) : item.gudang;
+  const materialDescription =
+    isCoilStrip && isSyntheticPipeDescription(item.materialDescription || '', item.material)
+      ? `${materialType === 'COIL' ? 'Coil' : 'Strip'} Spindo ${item.material}`
+      : item.materialDescription;
+  const uom = isCoilStrip && item.uom === 'Btg' ? 'Roll' : item.uom;
+  const ukuran =
+    isCoilStrip && /^L:\s*[\d.]+\s*cm$/i.test(String(item.ukuran || '').trim())
+      ? '-'
+      : item.ukuran;
 
   return {
     ...item,
+    gudang,
+    materialDescription,
+    materialType,
+    uom,
+    ukuran,
     actualFinalQty,
     sapFinalQty,
     differencesFinalQty,
@@ -799,17 +898,9 @@ export function calculateSTOSLocRecap(items: StockOpnameItem[]): StockOpnameSLoc
   return result.sort((a, b) => (b.minusTon + b.plusTon) - (a.minusTon + a.plusTon) || Math.abs(b.varianceQty) - Math.abs(a.varianceQty));
 }
 
-/**
- * Hitung ringkasan STO per Periode (untuk grafik tren & komparasi antar periode/snapshot)
- */
-export function calculateSTOPeriodSummary(
-  items: StockOpnameItem[],
-  periodKey: string,
-  lastUpdated: string,
-  customLabel?: string
-): StockOpnamePeriodSummary {
-  const summary = calculateSTOSummary(items);
-  const gudangs = calculateSTOGudangRecap(items);
+function buildSTOMetrics(subset: StockOpnameItem[]): StockOpnamePeriodMetrics {
+  const summary = calculateSTOSummary(subset);
+  const gudangs = calculateSTOGudangRecap(subset);
 
   let sapItems = 0;
   let actualItems = 0;
@@ -818,17 +909,7 @@ export function calculateSTOPeriodSummary(
     actualItems += g.actualItemCount ?? 0;
   }
 
-  const gudangBreakdown: Record<string, {
-    itemCount: number;
-    matchingCount: number;
-    accuracyRate: number;
-    sapQty: number;
-    actualQty: number;
-    sapTon: number;
-    actualTon: number;
-    varianceTon: number;
-  }> = {};
-
+  const gudangBreakdown: NonNullable<StockOpnamePeriodMetrics['gudangBreakdown']> = {};
   for (const g of gudangs) {
     gudangBreakdown[g.gudang] = {
       itemCount: g.itemCount,
@@ -841,6 +922,38 @@ export function calculateSTOPeriodSummary(
       varianceTon: Number(g.varianceTon.toFixed(2)),
     };
   }
+
+  return {
+    totalItems: summary.totalItems,
+    matchingCount: summary.matchingItems,
+    minusCount: summary.minusItems,
+    plusCount: summary.plusItems,
+    accuracyRate: Number(summary.accuracyRate.toFixed(1)),
+    sapQty: summary.totalSapQty,
+    actualQty: summary.totalActualQty,
+    varianceQty: summary.netVarianceQty,
+    sapTon: Number(summary.totalSapTon.toFixed(2)),
+    actualTon: Number(summary.totalActualTon.toFixed(2)),
+    varianceTon: Number(summary.netVarianceTon.toFixed(2)),
+    sapItemCount: sapItems,
+    actualItemCount: actualItems,
+    gudangBreakdown,
+  };
+}
+
+/**
+ * Hitung ringkasan STO per Periode (untuk grafik tren & komparasi antar periode/snapshot)
+ */
+export function calculateSTOPeriodSummary(
+  items: StockOpnameItem[],
+  periodKey: string,
+  lastUpdated: string,
+  customLabel?: string
+): StockOpnamePeriodSummary {
+  const normalized = items.map(normalizeStockOpnameItem);
+  const allMetrics = buildSTOMetrics(normalized);
+  const pipeItems = normalized.filter((i) => !isCoilOrStripSTOItem(i));
+  const coilStripItems = normalized.filter(isCoilOrStripSTOItem);
 
   // Format label periode: "17 Sep 2026", "19 Jul 2026", dst.
   let label = customLabel || '';
@@ -867,20 +980,11 @@ export function calculateSTOPeriodSummary(
     periodKey,
     label,
     lastUpdated,
-    totalItems: summary.totalItems,
-    matchingCount: summary.matchingItems,
-    minusCount: summary.minusItems,
-    plusCount: summary.plusItems,
-    accuracyRate: Number(summary.accuracyRate.toFixed(1)),
-    sapQty: summary.totalSapQty,
-    actualQty: summary.totalActualQty,
-    varianceQty: summary.netVarianceQty,
-    sapTon: Number(summary.totalSapTon.toFixed(2)),
-    actualTon: Number(summary.totalActualTon.toFixed(2)),
-    varianceTon: Number(summary.netVarianceTon.toFixed(2)),
-    sapItemCount: sapItems,
-    actualItemCount: actualItems,
-    gudangBreakdown,
+    ...allMetrics,
+    byCategory: {
+      PIPE: buildSTOMetrics(pipeItems),
+      COIL_STRIP: buildSTOMetrics(coilStripItems),
+    },
   };
 }
 

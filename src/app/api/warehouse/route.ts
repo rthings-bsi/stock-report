@@ -251,16 +251,33 @@ export async function GET(request: Request) {
 
       if (periods.length === 0 && isSupabaseConfigured && supabase) {
         try {
-          const { data: rows, error: supaErr } = await supabase
-            .from('warehouse_snapshots')
-            .select('snapshot_key, last_updated, sto_data')
-            .not('sto_data', 'is', null)
-            .order('snapshot_key', { ascending: true });
-          if (!supaErr && rows) {
-            for (const r of rows) {
-              const items = parseJsonSafe(r.sto_data, []);
+          const { data: normRows, error: normErr } = await supabase
+            .from('stock_opname')
+            .select('snapshot_key, data_json')
+            .order('snapshot_key', { ascending: false })
+            .limit(12);
+          if (!normErr && normRows && normRows.length > 0) {
+            for (const r of [...normRows].reverse()) {
+              const items = parseJsonSafe(r.data_json, []);
               if (Array.isArray(items) && items.length > 0) {
-                periods.push(calculateSTOPeriodSummary(items, r.snapshot_key, r.last_updated));
+                periods.push(calculateSTOPeriodSummary(items, r.snapshot_key, ''));
+              }
+            }
+          }
+
+          if (periods.length === 0) {
+            const { data: rows, error: supaErr } = await supabase
+              .from('warehouse_snapshots')
+              .select('snapshot_key, last_updated, sto_data')
+              .not('sto_data', 'is', null)
+              .order('snapshot_key', { ascending: false })
+              .limit(12);
+            if (!supaErr && rows) {
+              for (const r of [...rows].reverse()) {
+                const items = parseJsonSafe(r.sto_data, []);
+                if (Array.isArray(items) && items.length > 0) {
+                  periods.push(calculateSTOPeriodSummary(items, r.snapshot_key, r.last_updated));
+                }
               }
             }
           }

@@ -9,6 +9,7 @@ import { Bar, Doughnut } from 'react-chartjs-2';
 import {
   StockOpnameItem,
   STODifferenceStatus,
+  STOMaterialCategoryFilter,
   StockOpnameSummary,
   StockOpnamePeriodSummary
 } from '../types/warehouse';
@@ -17,6 +18,7 @@ import {
   calculateSTOGudangRecap,
   calculateSTOSLocRecap,
   calculateSTOPeriodSummary,
+  isCoilOrStripSTOItem,
   normalizeStockOpnameItem
 } from '@/lib/parseStockOpname';
 import { exportStockOpnameToExcel } from '@/lib/exportStockOpnameExcel';
@@ -50,7 +52,13 @@ import {
 import { CustomizableCard, CardWidth } from './CustomizableCard';
 import { tooltipStyleStrong, tooltipStyle } from '@/lib/chartTheme';
 import { moveCard, resizeCard } from '@/lib/cardLayout';
-import { MenuBanner } from './MenuBanner';
+import {
+  MenuBanner,
+  BannerSelect,
+  SURFACE_SEGMENT_WRAP,
+  SURFACE_SEGMENT_BTN,
+  SURFACE_RESET_BTN,
+} from './MenuBanner';
 import { useRegisterHeaderExport } from './HeaderExportContext';
 import { VarianceKpiGrid } from './VarianceKpiGrid';
 
@@ -128,10 +136,17 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   };
 
   // Filter & Search States
+  const [materialFilter, setMaterialFilter] = useState<STOMaterialCategoryFilter>('ALL');
   const [activeTab, setActiveTab] = useState<'ALL' | 'SESUAI' | 'SELISIH_MINUS' | 'SELISIH_PLUS'>('ALL');
   const [selectedGudang, setSelectedGudang] = useState<string>('ALL');
   const [selectedSLoc, setSelectedSLoc] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const qtyUnit = materialFilter === 'COIL_STRIP' ? 'Roll' : materialFilter === 'PIPE' ? 'Btg' : 'Pcs';
+  const qtyUnitRef = useRef(qtyUnit);
+  useEffect(() => {
+    qtyUnitRef.current = qtyUnit;
+  }, [qtyUnit]);
 
   // Toggles for chart view metrics
   const [accuracyMetric, setAccuracyMetric] = useState<'item' | 'ton'>('item');
@@ -216,35 +231,58 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 25;
 
+  // Hitung jumlah & subset item berdasarkan kategori (Pipa vs Coil & Strip)
+  const categoryCounts = useMemo(() => {
+    let pipe = 0;
+    let coilStrip = 0;
+    for (const item of items) {
+      if (isCoilOrStripSTOItem(item)) coilStrip++;
+      else pipe++;
+    }
+    return { all: items.length, pipe, coilStrip };
+  }, [items]);
+
+  const categoryItems = useMemo(() => {
+    if (materialFilter === 'ALL') return items;
+    if (materialFilter === 'COIL_STRIP') return items.filter(isCoilOrStripSTOItem);
+    return items.filter((item) => !isCoilOrStripSTOItem(item));
+  }, [items, materialFilter]);
+
   // Daftar opsi Gudang & SLoc yang tersedia
   const availableGudangs = useMemo(() => {
     const set = new Set<string>();
-    items.forEach((i) => {
+    categoryItems.forEach((i) => {
       if (i.gudang) set.add(i.gudang);
     });
     return Array.from(set).sort();
-  }, [items]);
+  }, [categoryItems]);
 
   const availableSLocs = useMemo(() => {
     const set = new Set<string>();
-    items.forEach((i) => {
+    categoryItems.forEach((i) => {
       if (selectedGudang === 'ALL' || i.gudang === selectedGudang) {
         if (i.sloc) set.add(i.sloc);
       }
     });
     return Array.from(set).sort();
-  }, [items, selectedGudang]);
+  }, [categoryItems, selectedGudang]);
 
-  // Reset SLoc filter if not in selected Gudang
+  // Reset Gudang/SLoc filter if not available under selected category
+  useEffect(() => {
+    if (selectedGudang !== 'ALL' && !availableGudangs.includes(selectedGudang)) {
+      setSelectedGudang('ALL');
+    }
+  }, [materialFilter, availableGudangs, selectedGudang]);
+
   useEffect(() => {
     if (selectedSLoc !== 'ALL' && !availableSLocs.includes(selectedSLoc)) {
       setSelectedSLoc('ALL');
     }
   }, [selectedGudang, availableSLocs, selectedSLoc]);
 
-  // Filter items berdasarkan Gudang, SLoc, Tab, dan Search
+  // Filter items berdasarkan Kategori, Gudang, SLoc, Tab, dan Search
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
+    return categoryItems.filter((item) => {
       if (selectedGudang !== 'ALL' && item.gudang !== selectedGudang) return false;
       if (selectedSLoc !== 'ALL' && item.sloc !== selectedSLoc) return false;
 
@@ -275,7 +313,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
 
       return true;
     });
-  }, [items, selectedGudang, selectedSLoc, activeTab, searchQuery]);
+  }, [categoryItems, selectedGudang, selectedSLoc, activeTab, searchQuery]);
 
   // Total terhitung untuk baris footer tabel terfilter
   const filteredTotals = useMemo(() => {
@@ -320,7 +358,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   // Reset page jika filter berubah
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, selectedGudang, selectedSLoc, searchQuery]);
+  }, [materialFilter, activeTab, selectedGudang, selectedSLoc, searchQuery]);
 
   // Ringkasan KPI dan Rekap
   const summary: StockOpnameSummary = useMemo(() => {
@@ -328,26 +366,26 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   }, [filteredItems]);
 
   const allSummary: StockOpnameSummary = useMemo(() => {
-    return calculateSTOSummary(items);
-  }, [items]);
+    return calculateSTOSummary(categoryItems);
+  }, [categoryItems]);
 
   const gudangRecap = useMemo(() => {
     return calculateSTOGudangRecap(
-      items.filter((i) => {
+      categoryItems.filter((i) => {
         if (selectedSLoc !== 'ALL' && i.sloc !== selectedSLoc) return false;
         return true;
       })
     );
-  }, [items, selectedSLoc]);
+  }, [categoryItems, selectedSLoc]);
 
   const slocRecap = useMemo(() => {
     return calculateSTOSLocRecap(
-      items.filter((i) => {
+      categoryItems.filter((i) => {
         if (slocGudangFilter !== 'ALL' && i.gudang !== slocGudangFilter) return false;
         return true;
       })
     );
-  }, [items, slocGudangFilter]);
+  }, [categoryItems, slocGudangFilter]);
 
   const handleSort = (field: string) => {
     if (sortField === field) {
@@ -359,7 +397,13 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   };
 
   const handleExport = () => {
-    const filename = `Report_Stock_Opname_Spindo_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const suffix =
+      materialFilter === 'COIL_STRIP'
+        ? 'Coil_Strip'
+        : materialFilter === 'PIPE'
+        ? 'Pipa'
+        : 'Semua';
+    const filename = `Report_STO_${suffix}_Spindo_${new Date().toISOString().slice(0, 10)}.xlsx`;
     exportStockOpnameToExcel(filteredItems, summary, gudangRecap, filename);
   };
 
@@ -599,7 +643,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
             categoryPercentage: 0.88,
           },
           {
-            label: 'Qty Pcs (%)',
+            label: `Qty ${qtyUnit} (%)`,
             data: qtyValues,
             backgroundColor: 'rgba(16, 185, 129, 0.85)', // Emerald
             borderColor: '#059669',
@@ -638,7 +682,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
 
     const getMetricLabel = (entity: 'Stock SAP' | 'Actual') => {
       if (compareMetric === 'ton') return `${entity} (Ton)`;
-      if (compareMetric === 'qty') return `${entity} (Pcs)`;
+      if (compareMetric === 'qty') return `${entity} (${qtyUnit})`;
       return `${entity} (Item)`;
     };
 
@@ -669,7 +713,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         },
       ],
     };
-  }, [gudangRecap, compareMetric, selectedGudang]);
+  }, [gudangRecap, compareMetric, selectedGudang, qtyUnit]);
 
   // Keep references to current compareMetric to prevent stale closure in Chart.js inline plugins
   const compareMetricRef = useRef(compareMetric);
@@ -700,7 +744,8 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 text = `${val.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} T`;
                 fillStyle = datasetIndex === 0 ? '#475569' : '#047857';
               } else if (currentMetric === 'qty') {
-                text = val >= 1000 ? `${(val / 1000).toFixed(0)}k Pcs` : `${Math.round(val).toLocaleString('id-ID')} Pcs`;
+                const u = qtyUnitRef.current;
+                text = val >= 1000 ? `${(val / 1000).toFixed(0)}k ${u}` : `${Math.round(val).toLocaleString('id-ID')} ${u}`;
                 fillStyle = datasetIndex === 0 ? '#475569' : '#047857';
               } else if (currentMetric === 'item') {
                 text = `${Math.round(val).toLocaleString('id-ID')} Item`;
@@ -766,7 +811,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 return `Gudang ${gName} • Komparasi Item, Qty, Tonase`;
               }
               const metricLabel =
-                compareMetric === 'ton' ? 'Tonase' : compareMetric === 'qty' ? 'Kuantitas (Pcs)' : 'Jumlah Item';
+                compareMetric === 'ton' ? 'Tonase' : compareMetric === 'qty' ? `Kuantitas (${qtyUnit})` : 'Jumlah Item';
               return `Gudang ${gName} • Komparasi ${metricLabel}`;
             },
             label: (context: any) => {
@@ -774,7 +819,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
               if (compareMetric === 'all') {
                 return ` ${context.dataset.label}: ${val}% kesesuaian`;
               }
-              const unit = compareMetric === 'ton' ? 'Ton' : compareMetric === 'qty' ? 'Pcs' : 'Item';
+              const unit = compareMetric === 'ton' ? 'Ton' : compareMetric === 'qty' ? qtyUnit : 'Item';
               return ` ${context.dataset.label}: ${Number(val).toLocaleString('id-ID')} ${unit}`;
             },
             afterBody: (context: any) => {
@@ -789,7 +834,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 const diffTon = g.actualTon - g.sapTon;
                 return [
                   `• Item: Actual ${actItems.toLocaleString('id-ID')} / SAP ${sapItems.toLocaleString('id-ID')} (${((actItems / (sapItems || 1)) * 100).toFixed(1)}% | ${diffItems >= 0 ? '+' : ''}${diffItems} item)`,
-                  `• Qty: Actual ${g.actualQty.toLocaleString('id-ID')} / SAP ${g.sapQty.toLocaleString('id-ID')} Pcs (${((g.actualQty / (g.sapQty || 1)) * 100).toFixed(1)}% | ${diffQty >= 0 ? '+' : ''}${diffQty.toLocaleString('id-ID')} Pcs)`,
+                  `• Qty: Actual ${g.actualQty.toLocaleString('id-ID')} / SAP ${g.sapQty.toLocaleString('id-ID')} ${qtyUnit} (${((g.actualQty / (g.sapQty || 1)) * 100).toFixed(1)}% | ${diffQty >= 0 ? '+' : ''}${diffQty.toLocaleString('id-ID')} ${qtyUnit})`,
                   `• Tonase: Actual ${g.actualTon.toFixed(2)} / SAP ${g.sapTon.toFixed(2)} Ton (${((g.actualTon / (g.sapTon || 1)) * 100).toFixed(1)}% | ${diffTon >= 0 ? '+' : ''}${diffTon.toFixed(2)} Ton)`,
                 ];
               }
@@ -807,7 +852,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
               }
               if (compareMetric === 'qty') {
                 return [
-                  `• Selisih Pcs: ${g.varianceQty >= 0 ? '+' : ''}${g.varianceQty.toLocaleString('id-ID')} Pcs`,
+                  `• Selisih ${qtyUnit}: ${g.varianceQty >= 0 ? '+' : ''}${g.varianceQty.toLocaleString('id-ID')} ${qtyUnit}`,
                   `• Akurasi Item: ${(g.accuracyRate || 0).toFixed(1)}%`,
                 ];
               }
@@ -839,14 +884,14 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
             callback: (val: any) => {
               if (compareMetric === 'all') return val <= 100 ? `${val}%` : '';
               if (compareMetric === 'ton') return `${val} T`;
-              if (compareMetric === 'qty') return val >= 1000 ? `${(val / 1000).toFixed(0)}k` : `${val} Pcs`;
+              if (compareMetric === 'qty') return val >= 1000 ? `${(val / 1000).toFixed(0)}k` : `${val} ${qtyUnit}`;
               return `${val} Item`;
             },
           },
         },
       },
     };
-  }, [compareMetric, activeGudangs, selectedGudang]);
+  }, [compareMetric, activeGudangs, selectedGudang, qtyUnit]);
 
   // ==========================================
   // CHART 3: DEVIASI SELISIH & AKURASI PER SLOC (BAR)
@@ -979,7 +1024,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
     );
 
     const minusDataset = {
-      label: slocMetric === 'ton' ? 'Selisih Minus (Ton)' : 'Selisih Minus (Pcs)',
+      label: slocMetric === 'ton' ? 'Selisih Minus (Ton)' : `Selisih Minus (${qtyUnit})`,
       data: minusData,
       backgroundColor: displaySLocs.map((s) => {
         const isSelected = selectedSLoc === s.sloc;
@@ -1001,7 +1046,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
     };
 
     const plusDataset = {
-      label: slocMetric === 'ton' ? 'Selisih Plus (Ton)' : 'Selisih Plus (Pcs)',
+      label: slocMetric === 'ton' ? 'Selisih Plus (Ton)' : `Selisih Plus (${qtyUnit})`,
       data: plusData,
       backgroundColor: displaySLocs.map((s) => {
         const isSelected = selectedSLoc === s.sloc;
@@ -1035,7 +1080,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
       labels,
       datasets,
     };
-  }, [displaySLocs, slocMetric, slocFilterMode, slocGudangFilter, selectedSLoc]);
+  }, [displaySLocs, slocMetric, slocFilterMode, slocGudangFilter, selectedSLoc, qtyUnit]);
 
   // Keep references to current state to prevent stale closure in Chart.js inline plugins
   const slocMetricRef = useRef(slocMetric);
@@ -1081,7 +1126,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
             ctx.fillStyle = val >= 95 ? '#047857' : val >= 85 ? '#b45309' : '#b91c1c';
             ctx.fillText(text, element.x, Math.max(element.y - 4, 12));
           } else {
-            const unit = currentMetric === 'ton' ? 'T' : 'Pcs';
+            const unit = currentMetric === 'ton' ? 'T' : qtyUnitRef.current;
             const isMinus = dataset.label?.includes('Minus') || (currentMode === 'all' && datasetIndex === 0);
             const sign = isMinus ? '-' : '+';
             const valFormatted =
@@ -1167,7 +1212,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 return ` Akurasi SLoc: ${s.accuracyRate.toFixed(1)}% (${s.matchingCount}/${s.itemCount} item sesuai)`;
               }
               const isMinus = context.dataset.label?.includes('Minus') || (slocFilterMode === 'all' && context.datasetIndex === 0);
-              const unit = slocMetric === 'ton' ? 'Ton' : 'Pcs';
+              const unit = slocMetric === 'ton' ? 'Ton' : qtyUnit;
               if (isMinus) {
                 const val = slocMetric === 'ton' ? s.minusTon.toFixed(2) : Math.round(s.minusQty).toLocaleString('id-ID');
                 return ` Selisih Minus (-): -${val} ${unit} (${s.minusCount} item)`;
@@ -1180,11 +1225,10 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
               const idx = context[0]?.dataIndex;
               const s = displaySLocs[idx];
               if (!s) return [];
-              const unit = slocMetric === 'ton' ? 'T' : 'Pcs';
               const netVal = slocMetric === 'ton' ? s.varianceTon : s.varianceQty;
               const netStr = slocMetric === 'ton'
                 ? `${netVal > 0 ? '+' : ''}${netVal.toFixed(2)} T`
-                : `${netVal > 0 ? '+' : ''}${Math.round(netVal).toLocaleString('id-ID')} Pcs`;
+                : `${netVal > 0 ? '+' : ''}${Math.round(netVal).toLocaleString('id-ID')} ${qtyUnit}`;
               return [
                 `• Akurasi SLoc: ${s.accuracyRate.toFixed(1)}%`,
                 `• Sesuai: ${s.matchingCount} item`,
@@ -1227,13 +1271,13 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
               if (slocMetric === 'percent') {
                 return val <= 100 ? `${val}%` : '';
               }
-              return `${val} ${slocMetric === 'ton' ? 'T' : 'Pcs'}`;
+              return `${val} ${slocMetric === 'ton' ? 'T' : qtyUnit}`;
             },
           },
         },
       },
     };
-  }, [displaySLocs, slocMetric, slocFilterMode, selectedSLoc]);
+  }, [displaySLocs, slocMetric, slocFilterMode, selectedSLoc, qtyUnit]);
 
   // ==========================================
   // CHART 4: DOUGHNUT STATUS PROPORSI
@@ -1291,27 +1335,30 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
   // ==========================================
   const periodStatsList = useMemo(() => {
     return stoPeriods.map((p) => {
+      const catMetrics =
+        materialFilter !== 'ALL' ? p.byCategory?.[materialFilter] : undefined;
+      const base = catMetrics ?? p;
       const source =
-        selectedGudang !== 'ALL' && p.gudangBreakdown?.[selectedGudang]
+        selectedGudang !== 'ALL' && base.gudangBreakdown?.[selectedGudang]
           ? {
-              accuracy: p.gudangBreakdown[selectedGudang].accuracyRate,
-              sapTon: p.gudangBreakdown[selectedGudang].sapTon,
-              actualTon: p.gudangBreakdown[selectedGudang].actualTon,
-              varianceTon: p.gudangBreakdown[selectedGudang].varianceTon,
-              sapQty: p.gudangBreakdown[selectedGudang].sapQty,
-              actualQty: p.gudangBreakdown[selectedGudang].actualQty,
-              itemCount: p.gudangBreakdown[selectedGudang].itemCount,
-              matchingCount: p.gudangBreakdown[selectedGudang].matchingCount,
+              accuracy: base.gudangBreakdown[selectedGudang].accuracyRate,
+              sapTon: base.gudangBreakdown[selectedGudang].sapTon,
+              actualTon: base.gudangBreakdown[selectedGudang].actualTon,
+              varianceTon: base.gudangBreakdown[selectedGudang].varianceTon,
+              sapQty: base.gudangBreakdown[selectedGudang].sapQty,
+              actualQty: base.gudangBreakdown[selectedGudang].actualQty,
+              itemCount: base.gudangBreakdown[selectedGudang].itemCount,
+              matchingCount: base.gudangBreakdown[selectedGudang].matchingCount,
             }
           : {
-              accuracy: p.accuracyRate,
-              sapTon: p.sapTon,
-              actualTon: p.actualTon,
-              varianceTon: p.varianceTon,
-              sapQty: p.sapQty,
-              actualQty: p.actualQty,
-              itemCount: p.totalItems,
-              matchingCount: p.matchingCount,
+              accuracy: base.accuracyRate,
+              sapTon: base.sapTon,
+              actualTon: base.actualTon,
+              varianceTon: base.varianceTon,
+              sapQty: base.sapQty,
+              actualQty: base.actualQty,
+              itemCount: base.totalItems,
+              matchingCount: base.matchingCount,
             };
 
       return {
@@ -1327,7 +1374,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         matchingCount: source.matchingCount || 0,
       };
     });
-  }, [stoPeriods, selectedGudang]);
+  }, [stoPeriods, selectedGudang, materialFilter]);
 
   const accuracyAxisMin = useMemo(() => {
     if (periodStatsList.length === 0) return 85;
@@ -1404,8 +1451,8 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
       return {
         labels,
         datasets: [
-          { ...sapBarTheme, label: 'Stock SAP (Pcs)', data: periodStatsList.map((v) => v.sapQty) },
-          { ...actualBarTheme, label: 'Actual (Pcs)', data: periodStatsList.map((v) => v.actualQty) },
+          { ...sapBarTheme, label: `Stock SAP (${qtyUnit})`, data: periodStatsList.map((v) => v.sapQty) },
+          { ...actualBarTheme, label: `Actual (${qtyUnit})`, data: periodStatsList.map((v) => v.actualQty) },
         ],
       };
     }
@@ -1424,7 +1471,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         { ...actualBarTheme, label: 'Item Sesuai (Akurat)', data: periodStatsList.map((v) => v.matchingCount) },
       ],
     };
-  }, [periodStatsList, periodMetric]);
+  }, [periodStatsList, periodMetric, qtyUnit]);
 
   const periodMetricRef = useRef(periodMetric);
   useEffect(() => {
@@ -1460,7 +1507,8 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 text = `${val.toLocaleString('id-ID', { maximumFractionDigits: 1 })} T`;
                 fillStyle = datasetIndex === 0 ? '#59575c' : '#006041';
               } else if (currentMetric === 'qty') {
-                text = val >= 1000 ? `${(val / 1000).toFixed(0)}k Pcs` : `${Math.round(val).toLocaleString('id-ID')} Pcs`;
+                const u = qtyUnitRef.current;
+                text = val >= 1000 ? `${(val / 1000).toFixed(0)}k ${u}` : `${Math.round(val).toLocaleString('id-ID')} ${u}`;
                 fillStyle = datasetIndex === 0 ? '#59575c' : '#006041';
               } else if (currentMetric === 'accuracy') {
                 text = `${val.toFixed(1)}%`;
@@ -1519,8 +1567,8 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
               if (label.includes('Ton')) {
                 return ` ${label}: ${Number(val).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T`;
               }
-              if (label.includes('Pcs')) {
-                return ` ${label}: ${Number(val).toLocaleString('id-ID')} Pcs`;
+              if (label.includes('Pcs') || label.includes('Roll') || label.includes('Btg')) {
+                return ` ${label}: ${Number(val).toLocaleString('id-ID')} ${qtyUnitRef.current}`;
               }
               return ` ${label}: ${Number(val).toLocaleString('id-ID')}`;
             },
@@ -1601,6 +1649,114 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         title="Stock Opname (STO) & Rekonsiliasi Actual vs SAP"
         icon={ClipboardCheck}
         watermark="stock opname"
+        className="z-40"
+        filterBar={
+          <>
+            {/* Segmented Filter Kategori: Semua / STO Pipa / STO Coil & Strip */}
+            <div className={SURFACE_SEGMENT_WRAP}>
+              {(
+                [
+                  { id: 'ALL', label: 'Semua', count: categoryCounts.all },
+                  { id: 'PIPE', label: 'STO Pipa', count: categoryCounts.pipe },
+                  { id: 'COIL_STRIP', label: 'STO Coil & Strip', count: categoryCounts.coilStrip },
+                ] as const
+              ).map((opt) => {
+                const isActive = materialFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMaterialFilter(opt.id)}
+                    className={cn(
+                      SURFACE_SEGMENT_BTN(isActive),
+                      'inline-flex items-center gap-1.5'
+                    )}
+                  >
+                    <span>{opt.label}</span>
+                    <span
+                      className={cn(
+                        'px-1.5 py-0.2 rounded-full text-[10px] font-tabular',
+                        isActive
+                          ? 'bg-white/20 text-white font-bold'
+                          : 'bg-white text-[#59575c] border border-[#e6e2db]'
+                      )}
+                    >
+                      {formatQty(opt.count)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search, Gudang, SLoc & Reset */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] sm:w-56">
+                <Search className="h-3.5 w-3.5 text-[#787470] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Cari Material, Batch, Label, SLoc..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-9 w-full pl-9 pr-7 rounded-full border border-[#e6e2db] bg-[#faf8f5] hover:bg-white hover:border-[#006041]/35 text-xs text-[#1a4034] placeholder:text-[#8c8882] focus:bg-white focus:outline-none focus:border-[#006041] focus:ring-2 focus:ring-[#006041]/15 transition-all shadow-2xs"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-[#e6e2db] hover:bg-[#d5cfc5] text-[#59575c] flex items-center justify-center text-xs transition-colors cursor-pointer"
+                    title="Hapus pencarian"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <BannerSelect
+                variant="surface"
+                align="right"
+                value={selectedGudang}
+                onChange={setSelectedGudang}
+                icon={Building2}
+                title="Filter Gudang"
+                options={[
+                  { value: 'ALL', label: `Semua Gudang (${availableGudangs.length})` },
+                  ...availableGudangs.map((g) => ({ value: g, label: g })),
+                ]}
+              />
+
+              <BannerSelect
+                variant="surface"
+                align="right"
+                value={selectedSLoc}
+                onChange={setSelectedSLoc}
+                icon={MapPin}
+                title="Filter SLoc"
+                options={[
+                  { value: 'ALL', label: `Semua SLoc (${availableSLocs.length})` },
+                  ...availableSLocs.map((sloc) => ({ value: sloc, label: sloc })),
+                ]}
+              />
+
+              {(materialFilter !== 'ALL' || selectedGudang !== 'ALL' || selectedSLoc !== 'ALL' || searchQuery || activeTab !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMaterialFilter('ALL');
+                    setSelectedGudang('ALL');
+                    setSelectedSLoc('ALL');
+                    setSlocGudangFilter('ALL');
+                    setSearchQuery('');
+                    setActiveTab('ALL');
+                  }}
+                  className={SURFACE_RESET_BTN}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          </>
+        }
       />
 
       {/* 2. KPI Stat Cards */}
@@ -1608,90 +1764,16 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
         summary={summary}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        totalLabel="Total Item STO"
+        totalLabel={
+          materialFilter === 'COIL_STRIP'
+            ? 'Total Item Coil & Strip'
+            : materialFilter === 'PIPE'
+            ? 'Total Item STO Pipa'
+            : 'Total Item STO'
+        }
         totalDescription="Record opname SAP"
+        pcsUnit={qtyUnit}
       />
-
-      {/* 3. Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white/95 backdrop-blur-xs rounded-2xl border border-slate-200/90 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
-          {/* Search Input */}
-          <div className="relative min-w-[220px] flex-1 sm:max-w-xs group">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 group-focus-within:text-emerald-600 transition-colors" />
-            <input
-              type="text"
-              placeholder="Cari Material, Batch, Label ID, SLoc..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50/80 hover:bg-slate-50 border border-slate-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:bg-white text-slate-800 placeholder-slate-400 transition-all duration-200 shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-2.5 h-4 w-4 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-600 flex items-center justify-center text-xs transition-colors cursor-pointer"
-              >
-                ×
-              </button>
-            )}
-          </div>
-
-          {/* Gudang Filter */}
-          <div className="relative flex items-center gap-2 text-xs bg-slate-50/90 hover:bg-slate-100/70 border border-slate-200/90 rounded-xl px-3 py-1.5 shrink-0 transition-all duration-200 focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 shadow-2xs">
-            <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-500 font-medium text-[11px]">Gudang:</span>
-            <select
-              value={selectedGudang}
-              onChange={(e) => setSelectedGudang(e.target.value)}
-              className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer text-xs pr-4 appearance-none"
-            >
-              <option value="ALL">Semua Gudang ({availableGudangs.length})</option>
-              {availableGudangs.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="h-3 w-3 text-slate-400 pointer-events-none absolute right-2.5" />
-          </div>
-
-          {/* SLoc Filter */}
-          <div className="relative flex items-center gap-2 text-xs bg-slate-50/90 hover:bg-slate-100/70 border border-slate-200/90 rounded-xl px-3 py-1.5 shrink-0 transition-all duration-200 focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 shadow-2xs">
-            <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-500 font-medium text-[11px]">SLoc:</span>
-            <select
-              value={selectedSLoc}
-              onChange={(e) => setSelectedSLoc(e.target.value)}
-              className="bg-transparent font-semibold text-slate-800 focus:outline-none cursor-pointer text-xs pr-4 appearance-none"
-            >
-              <option value="ALL">Semua SLoc ({availableSLocs.length})</option>
-              {availableSLocs.map((sloc) => (
-                <option key={sloc} value={sloc}>
-                  {sloc}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="h-3 w-3 text-slate-400 pointer-events-none absolute right-2.5" />
-          </div>
-        </div>
-
-        {/* Reset Filter Button */}
-        {(selectedGudang !== 'ALL' || selectedSLoc !== 'ALL' || searchQuery || activeTab !== 'ALL') && (
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedGudang('ALL');
-              setSelectedSLoc('ALL');
-              setSearchQuery('');
-              setActiveTab('ALL');
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:text-rose-800 bg-rose-50/80 hover:bg-rose-100/80 border border-rose-200/80 rounded-xl transition-all duration-200 cursor-pointer shrink-0 shadow-2xs hover:shadow-xs active:scale-95"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Filter</span>
-          </button>
-        )}
-      </div>
 
       {/* 4. Customizable Grid Container for 4 Charts */}
       <div className="grid grid-cols-12 gap-3.5">
@@ -1787,7 +1869,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
           title="Perbandingan Stock SAP vs Actual"
           subtitle={
             compareMetric === 'all'
-              ? 'Komparasi langsung 3 metrik: Item, Kuantitas (Pcs), dan Tonase'
+              ? `Komparasi langsung 3 metrik: Item, Kuantitas (${qtyUnit}), dan Tonase`
               : 'Komparasi total saldo Stock SAP terhadap actual sensus'
           }
           icon={Scale}
@@ -1835,7 +1917,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                     : 'text-slate-500 hover:text-slate-800'
                 )}
               >
-                Qty Pcs
+                Qty {qtyUnit}
               </button>
               <button
                 type="button"
@@ -1864,7 +1946,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                     </div>
                     <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                       <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 shadow-xs shadow-emerald-600/30 shrink-0" />
-                      <span>Qty Pcs (%)</span>
+                      <span>Qty {qtyUnit} (%)</span>
                     </div>
                     <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                       <span className="h-2.5 w-2.5 rounded-full bg-sky-500 shadow-xs shadow-sky-500/30 shrink-0" />
@@ -1974,7 +2056,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                       : 'text-slate-500 hover:text-slate-800'
                   )}
                 >
-                  Qty Pcs
+                  Qty {qtyUnit}
                 </button>
                 <button
                   type="button"
@@ -2250,7 +2332,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                 [
                   { id: 'all', label: 'All' },
                   { id: 'ton', label: 'Tonase' },
-                  { id: 'qty', label: 'Qty Pcs' },
+                  { id: 'qty', label: `Qty ${qtyUnit}` },
                   { id: 'accuracy', label: 'Akurasi (%)' },
                   { id: 'item', label: 'Item' },
                 ] as const
@@ -2283,7 +2365,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                     {
                       label:
                         periodMetric === 'qty'
-                          ? 'Stock SAP (Pcs)'
+                          ? `Stock SAP (${qtyUnit})`
                           : periodMetric === 'item'
                           ? 'Total Item Disensus'
                           : 'Stock SAP (Ton)',
@@ -2293,7 +2375,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                     {
                       label:
                         periodMetric === 'qty'
-                          ? 'Actual Sensus (Pcs)'
+                          ? `Actual Sensus (${qtyUnit})`
                           : periodMetric === 'item'
                           ? 'Item Sesuai (Akurat)'
                           : 'Actual Sensus (Ton)',
@@ -2478,7 +2560,7 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                           : 'bg-slate-200/70 text-slate-600'
                       )}
                     >
-                      {items.length}
+                      {categoryItems.length}
                     </span>
                   </button>
 
@@ -2641,9 +2723,15 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                       <tr>
                         <td colSpan={9} className="py-12 text-center text-slate-400 font-sans">
                           <ClipboardCheck className="h-9 w-9 mx-auto mb-2 text-slate-300 stroke-[1.5]" />
-                          <p className="font-semibold text-slate-600">Tidak ada data stock opname</p>
+                          <p className="font-semibold text-slate-600">
+                            {materialFilter === 'COIL_STRIP'
+                              ? 'Tidak ada data STO Coil & Strip'
+                              : materialFilter === 'PIPE'
+                              ? 'Tidak ada data STO Pipa'
+                              : 'Tidak ada data stock opname'}
+                          </p>
                           <p className="text-xs text-slate-400 mt-0.5">
-                            Coba sesuaikan kata kunci pencarian atau ubah filter gudang / tab status
+                            Coba sesuaikan kata kunci pencarian atau ubah filter kategori / gudang / tab status
                           </p>
                         </td>
                       </tr>
@@ -2669,7 +2757,25 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = ({
                               {item.sloc}
                             </td>
                             <td className="py-2 px-3 whitespace-nowrap font-bold text-slate-900 text-xs tracking-tight">
-                              {item.material}
+                              <div className="flex items-center gap-1.5">
+                                <span>{item.material}</span>
+                                <span
+                                  className={cn(
+                                    'px-1.5 py-0.2 rounded-full text-[9.5px] font-bold font-sans shrink-0 border',
+                                    item.materialType === 'COIL'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                      : item.materialType === 'STRIP'
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200/80'
+                                      : 'bg-[#e7f0ee] text-[#006041] border-[#cde0d9]'
+                                  )}
+                                >
+                                  {item.materialType === 'COIL'
+                                    ? 'Coil'
+                                    : item.materialType === 'STRIP'
+                                    ? 'Strip'
+                                    : 'Pipa'}
+                                </span>
+                              </div>
                             </td>
                             <td className="py-2 px-3 font-semibold text-slate-700 whitespace-nowrap text-[11px]">
                               {item.batch}
