@@ -236,6 +236,49 @@ async function postStoDataChunked(params: {
   });
 }
 
+function applyPipeCapacityConfig(
+  pipes: WarehousePipeCapacity[],
+  config: WarehouseCapacityConfig,
+  enabled: boolean
+): WarehousePipeCapacity[] {
+  if (!enabled || !pipes || pipes.length === 0) return pipes;
+  return pipes.map((p) => {
+    const rawCap = config.pipeCapacities?.[p.gudang];
+    if (rawCap === undefined) return p;
+    const newCap = Number(rawCap);
+    if (!Number.isFinite(newCap) || newCap === p.kapasitas) return p;
+    const newPersen = newCap > 0 ? (p.stock / newCap) * 100 : 0;
+    const newSelisih = newCap - p.stock;
+    return {
+      ...p,
+      kapasitas: newCap,
+      persenTerisi: Number(newPersen.toFixed(1)),
+      selisih: Number(newSelisih.toFixed(1)),
+    };
+  });
+}
+
+function applyCoilCapacityConfig(
+  coils: CoilStripArea[],
+  config: WarehouseCapacityConfig,
+  enabled: boolean
+): CoilStripArea[] {
+  if (!enabled || !coils || coils.length === 0) return coils;
+  return coils.map((c) => {
+    const rawCap = config.coilCapacities?.[c.gudang];
+    const resolvedCap = rawCap !== undefined && Number.isFinite(Number(rawCap)) ? Number(rawCap) : c.kapasitas;
+    const newArea = config.areaLabels?.[c.gudang] || c.area;
+    if (resolvedCap === c.kapasitas && newArea === c.area) return c;
+    const newPersen = resolvedCap > 0 ? (c.totalTon / resolvedCap) * 100 : 0;
+    return {
+      ...c,
+      kapasitas: resolvedCap,
+      area: newArea,
+      persenTerisi: Number(newPersen.toFixed(1)),
+    };
+  });
+}
+
 export default function Home() {
   // Master Capacity Configuration State
   const [capacityConfig, setCapacityConfig] = useState<WarehouseCapacityConfig>({
@@ -243,6 +286,7 @@ export default function Home() {
     coilCapacities: DEFAULT_COIL_CAPACITIES,
     areaLabels: DEFAULT_COIL_AREA_LABELS
   });
+  const [hasLoadedCapacityConfig, setHasLoadedCapacityConfig] = useState(false);
 
   // State for all warehouse data sets
   const [pipeCapacities, setPipeCapacities] = useState<WarehousePipeCapacity[]>(initialPipeCapacityData);
@@ -646,6 +690,7 @@ export default function Home() {
           const capObj = JSON.parse(localCap);
           if (capObj && (capObj.pipeCapacities || capObj.coilCapacities)) {
             setCapacityConfig(capObj);
+            setHasLoadedCapacityConfig(true);
           }
         }
       } catch (err) {
@@ -728,6 +773,7 @@ export default function Home() {
             const capJson = await capRes.value.json();
             if (capJson?.success && capJson?.data) {
               setCapacityConfig(capJson.data);
+              setHasLoadedCapacityConfig(true);
               try {
                 localStorage.setItem('spindo_warehouse_capacity_config', JSON.stringify(capJson.data));
               } catch {}
@@ -1483,12 +1529,22 @@ export default function Home() {
     }
   };
 
+  // Terapkan master kapasitas gudang terbaru ke data snapshot secara reaktif (anti-overwrite saat refresh / ganti snapshot)
+  const effectivePipeCapacities = useMemo(
+    () => applyPipeCapacityConfig(pipeCapacities, capacityConfig, hasLoadedCapacityConfig),
+    [pipeCapacities, capacityConfig, hasLoadedCapacityConfig]
+  );
+  const effectiveCoilStripData = useMemo(
+    () => applyCoilCapacityConfig(coilStripData, capacityConfig, hasLoadedCapacityConfig),
+    [coilStripData, capacityConfig, hasLoadedCapacityConfig]
+  );
+
   // Aggregated KPI numbers
-  const totalStockPipa = pipeCapacities.reduce((acc, curr) => acc + curr.stock, 0);
-  const totalKapPipa = pipeCapacities.reduce((acc, curr) => acc + curr.kapasitas, 0);
+  const totalStockPipa = effectivePipeCapacities.reduce((acc, curr) => acc + curr.stock, 0);
+  const totalKapPipa = effectivePipeCapacities.reduce((acc, curr) => acc + curr.kapasitas, 0);
   const pipeUtilisasiPct = totalKapPipa > 0 ? (totalStockPipa / totalKapPipa) * 100 : 0;
 
-  const totalCoilStripTon = coilStripData.reduce((acc, curr) => acc + curr.totalTon, 0);
+  const totalCoilStripTon = effectiveCoilStripData.reduce((acc, curr) => acc + curr.totalTon, 0);
   const totalSlowMovingTon = fastSlowData.reduce((acc, curr) => acc + curr.slowTon, 0);
   const slowMovingPct = totalStockPipa > 0 ? (totalSlowMovingTon / totalStockPipa) * 100 : 0;
   const totalGradeETon = ncWarehouseData.reduce((acc, curr) => acc + curr.gradeE, 0);
@@ -1632,43 +1688,12 @@ export default function Home() {
   // Handler simpan master kapasitas gudang (Pipa & Coil)
   const handleSaveCapacityConfig = async (newConfig: WarehouseCapacityConfig) => {
     setCapacityConfig(newConfig);
+    setHasLoadedCapacityConfig(true);
     try {
       localStorage.setItem('spindo_warehouse_capacity_config', JSON.stringify(newConfig));
     } catch {}
 
-    // 1. Recalculate pipeCapacities
-    setPipeCapacities((prevPipes) => {
-      if (!prevPipes || prevPipes.length === 0) return prevPipes;
-      return prevPipes.map((p) => {
-        const newCap = newConfig.pipeCapacities[p.gudang] !== undefined ? newConfig.pipeCapacities[p.gudang] : p.kapasitas;
-        const newPersen = newCap > 0 ? (p.stock / newCap) * 100 : 0;
-        const newSelisih = newCap - p.stock;
-        return {
-          ...p,
-          kapasitas: newCap,
-          persenTerisi: Number(newPersen.toFixed(1)),
-          selisih: Number(newSelisih.toFixed(1)),
-        };
-      });
-    });
-
-    // 2. Recalculate coilStripData
-    setCoilStripData((prevCoil) => {
-      if (!prevCoil || prevCoil.length === 0) return prevCoil;
-      return prevCoil.map((c) => {
-        const newCap = newConfig.coilCapacities[c.gudang] !== undefined ? newConfig.coilCapacities[c.gudang] : c.kapasitas;
-        const newArea = newConfig.areaLabels[c.gudang] || c.area;
-        const newPersen = newCap > 0 ? (c.totalTon / newCap) * 100 : 0;
-        return {
-          ...c,
-          kapasitas: newCap,
-          area: newArea,
-          persenTerisi: Number(newPersen.toFixed(1)),
-        };
-      });
-    });
-
-    // 3. Persist ke API settings (SQLite & Supabase)
+    // Persist ke API settings (SQLite & Supabase)
     try {
       await fetch('/api/settings', {
         method: 'POST',
@@ -2360,7 +2385,7 @@ export default function Home() {
           <div className="space-y-6">
             {activeTab === 'capacity' && (currentUser.role === 'admin' || userPermissions.viewCapacity) && (
               <PipeCapacityView
-                data={pipeCapacities}
+                data={effectivePipeCapacities}
                 selectedGudang={selectedGudangFilter}
                 onSelectGudang={setSelectedGudangFilter}
                 customerBreakdown={customerBreakdown}
@@ -2373,7 +2398,7 @@ export default function Home() {
               <FastSlowView
                 data={fastSlowData}
                 pipeData={unfifoPipeData}
-                pipeCapacities={pipeCapacities}
+                pipeCapacities={effectivePipeCapacities}
                 isCustomizing={canCustomizeLayout ? isCustomizingLayout : false}
                 onNavigateToWeekly={handleNavigateToWeekly}
               />
@@ -2381,7 +2406,7 @@ export default function Home() {
 
             {activeTab === 'coilstrip' && (currentUser.role === 'admin' || userPermissions.viewCoilStrip) && (
               <CoilStripView
-                data={coilStripData}
+                data={effectiveCoilStripData}
                 isCustomizing={canCustomizeLayout ? isCustomizingLayout : false}
                 onNavigateToWeekly={handleNavigateToWeekly}
               />
@@ -2391,7 +2416,7 @@ export default function Home() {
               <NCQualityView
                 ncWarehouseData={ncWarehouseData}
                 ncItems={ncItems}
-                pipeCapacities={pipeCapacities}
+                pipeCapacities={effectivePipeCapacities}
                 isCustomizing={canCustomizeLayout ? isCustomizingLayout : false}
                 onNavigateToWeekly={handleNavigateToWeekly}
               />
@@ -2595,9 +2620,9 @@ export default function Home() {
               <WeeklyAnalyticsView
                 onOpenUploadModal={() => setIsUploadOpen(true)}
                 refreshTrigger={weeklyRefreshKey}
-                pipeCapacities={pipeCapacities}
+                pipeCapacities={effectivePipeCapacities}
                 fastSlowData={fastSlowData}
-                coilStripData={coilStripData}
+                coilStripData={effectiveCoilStripData}
                 ncWarehouseData={ncWarehouseData}
                 ncItems={ncItems}
                 ncProgressData={ncProgressData}
@@ -2618,7 +2643,7 @@ export default function Home() {
               <LooFulfillmentView
                 stData={looSTData}
                 ltData={looLTData}
-                pipeCapacities={pipeCapacities}
+                pipeCapacities={effectivePipeCapacities}
                 isCustomizing={canCustomizeLayout ? isCustomizingLayout : false}
                 onNavigateToWeekly={handleNavigateToWeekly}
               />
@@ -2710,8 +2735,8 @@ export default function Home() {
 
             {activeTab === 'capacity_settings' && viewCapacitySettings && (
               <CapacitySettingsView
-                currentPipeCapacities={pipeCapacities}
-                currentCoilStripData={coilStripData}
+                currentPipeCapacities={effectivePipeCapacities}
+                currentCoilStripData={effectiveCoilStripData}
                 config={capacityConfig}
                 canEdit={canManageCapacity}
                 onSave={handleSaveCapacityConfig}
