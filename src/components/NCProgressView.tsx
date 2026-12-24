@@ -108,6 +108,20 @@ function formatMonthKeyLabel(ym: string): string {
   return idx >= 0 && idx < 12 ? `${SHORT_MONTHS_ID[idx]} ${y}` : ym;
 }
 
+function dateToSortNum(ddmmyyyy: string): number {
+  const m = ddmmyyyy.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? Number(`${m[3]}${m[2]}${m[1]}`) : 0;
+}
+
+function isNCMutationType(type: NCProgressTransaction['transactionType']): boolean {
+  return (
+    type === 'IN_NC' ||
+    type === 'OUT_REPAIR' ||
+    type === 'OUT_REPAIR_RETURN' ||
+    type === 'IN_OK_PRIME'
+  );
+}
+
 function isGradeETransaction(tx: NCProgressTransaction): boolean {
   const b = (tx.batch || '').trim().toUpperCase();
   return (
@@ -184,6 +198,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
   const [sortField, setSortField] = useState<string>('postingDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [avgUnitMode, setAvgUnitMode] = useState<'ton' | 'qty'>('ton');
+  const [selectedDonutDate, setSelectedDonutDate] = useState<string>('');
 
   // Customizable Cards & Layout state
   const [cards, setCards] = useState<CardState[]>(DEFAULT_CARDS);
@@ -860,7 +875,30 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     }, 100);
   };
 
-  // Chart Data: Total Akumulasi Mutasi All Gudang (Tonase & Qty Batang)
+  // Daftar tanggal posting unik untuk filter diagram donat (terbaru di atas)
+  const availableDonutDates = useMemo(() => {
+    const dateSet = new Set<string>();
+    pipeFilteredTransactions.forEach((tx) => {
+      if (!isNCMutationType(tx.transactionType)) return;
+      if (selectedGudang !== 'ALL') {
+        const g = normalizeGudang(tx.storageLocation);
+        if (g !== selectedGudang && tx.storageLocation !== selectedGudang) return;
+      }
+      const d = formatExcelDate(tx.postingDate || tx.entryDate);
+      if (d && d !== '-') dateSet.add(d);
+    });
+    return Array.from(dateSet).sort((a, b) => dateToSortNum(b) - dateToSortNum(a));
+  }, [pipeFilteredTransactions, selectedGudang]);
+
+  const effectiveDonutDate = useMemo(() => {
+    if (selectedDonutDate === 'ALL') return 'ALL';
+    if (selectedDonutDate && availableDonutDates.includes(selectedDonutDate)) {
+      return selectedDonutDate;
+    }
+    return availableDonutDates[0] || 'ALL';
+  }, [selectedDonutDate, availableDonutDates]);
+
+  // Chart Data: Mutasi NC per Tanggal (Default: Tanggal Terbaru)
   const donutChartData = useMemo(() => {
     let totalNCInGradeCTon = 0;
     let totalNCInGradeETon = 0;
@@ -876,6 +914,10 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
       if (selectedGudang !== 'ALL') {
         const g = normalizeGudang(tx.storageLocation);
         if (g !== selectedGudang && tx.storageLocation !== selectedGudang) return;
+      }
+      if (effectiveDonutDate !== 'ALL') {
+        const txDate = formatExcelDate(tx.postingDate || tx.entryDate);
+        if (txDate !== effectiveDonutDate) return;
       }
       const ton = (tx.quantity || tx.kgGI || tx.kgGR || 0) / 1000;
       const qty = tx.qtyInUnOfEntry || 0;
@@ -993,7 +1035,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
       chartDataTon,
       chartDataQty
     };
-  }, [pipeFilteredTransactions, selectedGudang]);
+  }, [pipeFilteredTransactions, selectedGudang, effectiveDonutDate]);
 
   // Chart Data: Rata-rata Mutasi NC & Repair per Bulan
   const avgMonthlyChartData = useMemo(() => {
@@ -1009,12 +1051,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     let totalInPrimeQty = 0;
 
     pipeFilteredTransactions.forEach((tx) => {
-      if (
-        tx.transactionType !== 'IN_NC' &&
-        tx.transactionType !== 'OUT_REPAIR' &&
-        tx.transactionType !== 'OUT_REPAIR_RETURN' &&
-        tx.transactionType !== 'IN_OK_PRIME'
-      ) {
+      if (!isNCMutationType(tx.transactionType)) {
         return;
       }
       if (selectedGudang !== 'ALL') {
@@ -1305,14 +1342,23 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
             );
           }
 
-          // CARD 2: DONUT CHART (TOTAL AKUMULASI - 3D FLIP MODE TONASE & QTY)
+          // CARD 2: DONUT CHART (MUTASI PER TANGGAL - 3D FLIP MODE TONASE & QTY)
           if (card.id === 'chart-nc-donut') {
+            const shortDate = effectiveDonutDate !== 'ALL' ? effectiveDonutDate.slice(0, 5) : '';
+            const donutSubtitle =
+              effectiveDonutDate === 'ALL'
+                ? selectedGudang !== 'ALL'
+                  ? `${selectedGudang} • Semua tgl • Klik putar (Ton ⇄ Pcs)`
+                  : 'Semua tanggal • Klik putar (Ton ⇄ Pcs)'
+                : selectedGudang !== 'ALL'
+                ? `${selectedGudang} • Tgl ${effectiveDonutDate} • Klik putar`
+                : `Tgl ${effectiveDonutDate} • Klik putar (Ton ⇄ Pcs)`;
             return (
               <CustomizableCard
                 key={card.id}
                 id={card.id}
-                title={selectedGudang !== 'ALL' ? `Total Akumulasi (${selectedGudang})` : "Total Akumulasi"}
-                subtitle={selectedGudang !== 'ALL' ? `Khusus ${selectedGudang} • Klik untuk putar (Ton ⇄ Pcs)` : "Klik untuk memutar tampilan (Ton ⇄ Pcs)"}
+                title={selectedGudang !== 'ALL' ? `Mutasi Harian (${selectedGudang})` : "Mutasi per Tanggal"}
+                subtitle={donutSubtitle}
                 icon={PieChart}
                 width={card.width}
                 isCustomizing={isCustomizing}
@@ -1321,6 +1367,25 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                 onMoveLeft={() => handleMove(index, 'left')}
                 onMoveRight={() => handleMove(index, 'right')}
                 onWidthChange={(w) => handleWidthChange(card.id, w)}
+                badge={
+                  availableDonutDates.length > 0 ? (
+                    <select
+                      value={effectiveDonutDate}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        setSelectedDonutDate(e.target.value);
+                      }}
+                      className="rounded-md border border-[#e3dfd8] bg-[#f7f5f1] px-2 py-1 text-[10px] font-bold text-[#1a4034] focus:outline-hidden focus:border-[#006041] cursor-pointer"
+                      title="Pilih tanggal mutasi untuk diagram donat"
+                    >
+                      {availableDonutDates.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                      {availableDonutDates.length > 1 && <option value="ALL">Semua</option>}
+                    </select>
+                  ) : undefined
+                }
               >
                 {(expanded) => (
                   <div
@@ -1373,7 +1438,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                               {formatTon(donutChartData.totalTon, { decimals: 2 })}
                             </span>
                             <span className="text-[10px] font-bold text-[#787470] uppercase tracking-widest mt-0.5">
-                              TOTAL TON
+                              {shortDate ? `TON • ${shortDate}` : 'TOTAL TON'}
                             </span>
                           </div>
                         </div>
@@ -1445,7 +1510,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                               {formatQty(donutChartData.totalQty)}
                             </span>
                             <span className="text-[10px] font-bold text-[#787470] uppercase tracking-widest mt-0.5">
-                              TOTAL PCS
+                              {shortDate ? `PCS • ${shortDate}` : 'TOTAL PCS'}
                             </span>
                           </div>
                         </div>
