@@ -108,7 +108,9 @@ export function getNCDedupeKey(t: NCProgressAggInput): string {
   const batch = String(t.batch || '').trim().toUpperCase();
 
   if (doc) {
-    return `${doc}|${item}|${mvt}|${dt}|${batch}`;
+    // SAP materialDocument + item + movementType + batch is unique across snapshots
+    // (postingDate can shift between re-uploads, so exclude it to prevent double counting)
+    return `${doc}|${item}|${mvt}|${batch}`;
   }
   const sloc = String(t.storageLocation || '').trim().toUpperCase();
   const mat = String(t.material || '').trim().toUpperCase();

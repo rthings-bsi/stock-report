@@ -182,6 +182,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [avgUnitMode, setAvgUnitMode] = useState<'ton' | 'qty'>('ton');
   const [selectedDonutDate, setSelectedDonutDate] = useState<string>('');
+  const [selectedAvgMonth, setSelectedAvgMonth] = useState<string>('');
   const [crossSnapshotSummary, setCrossSnapshotSummary] = useState<NCProgressSummaryResponse | null>(null);
 
   // Customizable Cards & Layout state
@@ -998,9 +999,27 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     };
   }, [summaryBuckets, effectiveDonutDate]);
 
-  // Chart Data: Rata-rata Mutasi NC & Repair per Bulan lintas seluruh snapshot
+  // Daftar bulan unik untuk filter card bulanan (terbaru di atas)
+  const availableAvgMonths = useMemo(() => {
+    const monthSet = new Set<string>();
+    summaryBuckets.forEach((b) => {
+      if (b.month) monthSet.add(b.month);
+    });
+    return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  }, [summaryBuckets]);
+
+  const effectiveAvgMonth = useMemo(() => {
+    if (selectedAvgMonth === 'ALL') return 'ALL';
+    if (selectedAvgMonth && availableAvgMonths.includes(selectedAvgMonth)) {
+      return selectedAvgMonth;
+    }
+    return availableAvgMonths[0] || 'ALL';
+  }, [selectedAvgMonth, availableAvgMonths]);
+
+  // Chart Data: Total / Rata-rata Mutasi NC & Repair per Bulan lintas seluruh snapshot
   const avgMonthlyChartData = useMemo(() => {
     const monthSet = new Set<string>();
+    const daySet = new Set<string>();
     let totalCTon = 0;
     let totalETon = 0;
     let netOutRepTon = 0;
@@ -1012,7 +1031,9 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     let totalInPrimeQty = 0;
 
     summaryBuckets.forEach((b) => {
+      if (effectiveAvgMonth !== 'ALL' && b.month !== effectiveAvgMonth) return;
       if (b.month) monthSet.add(b.month);
+      if (b.date) daySet.add(b.date);
       totalCTon += b.ncInCTon;
       totalETon += b.ncInETon;
       netOutRepTon += b.outRepTon;
@@ -1031,14 +1052,16 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
 
     const sortedMonths = Array.from(monthSet).sort();
     const activeMonths = sortedMonths.length;
+    const activeDays = daySet.size;
+    const isAllMonths = effectiveAvgMonth === 'ALL' && activeMonths > 1;
     const periodLabel =
       activeMonths === 0
         ? 'Belum ada data tanggal'
-        : activeMonths === 1
-        ? `${formatMonthKeyLabel(sortedMonths[0])} • 1 bln`
-        : `${formatMonthKeyLabel(sortedMonths[0])} – ${formatMonthKeyLabel(sortedMonths[activeMonths - 1])} • ${activeMonths} bln`;
+        : isAllMonths
+        ? `${formatMonthKeyLabel(sortedMonths[0])} – ${formatMonthKeyLabel(sortedMonths[activeMonths - 1])} • ${activeMonths} bln`
+        : `${formatMonthKeyLabel(sortedMonths[0])} • ${activeDays} hari`;
 
-    const divisor = activeMonths > 0 ? activeMonths : 1;
+    const divisor = isAllMonths ? activeMonths : 1;
     const avgCTon = activeMonths > 0 ? totalCTon / divisor : 0;
     const avgETon = activeMonths > 0 ? totalETon / divisor : 0;
     const avgOutRepTon = activeMonths > 0 ? totalOutRepTon / divisor : 0;
@@ -1058,6 +1081,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
 
     return {
       activeMonths,
+      isAllMonths,
       periodLabel,
       fullLabels,
       avgCTon,
@@ -1111,7 +1135,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
         ],
       },
     };
-  }, [summaryBuckets]);
+  }, [summaryBuckets, effectiveAvgMonth]);
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
@@ -1491,37 +1515,46 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
             );
           }
 
-          // CARD 2B: RATA-RATA NC & REPAIR PER BULAN
+          // CARD 2B: RATA-RATA / TOTAL NC & REPAIR PER BULAN
           if (card.id === 'chart-nc-avg-monthly') {
             const isTon = avgUnitMode === 'ton';
+            const unitSuffix = avgMonthlyChartData.isAllMonths ? ' / bulan' : '';
+            const cardTitle =
+              effectiveAvgMonth === 'ALL'
+                ? selectedGudang !== 'ALL'
+                  ? `Rata-rata / Bulan (${selectedGudang})`
+                  : 'Rata-rata NC / Bulan'
+                : selectedGudang !== 'ALL'
+                ? `NC Bulanan (${selectedGudang})`
+                : 'Total NC / Bulan';
             const summaryItems = [
               {
                 label: 'Grade C',
-                title: 'Rata-rata IN NC Grade C (309) / bulan',
+                title: `IN NC Grade C (309)${unitSuffix}`,
                 dot: 'bg-blue-500',
                 value: isTon ? formatTon(avgMonthlyChartData.avgCTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgCQty)),
               },
               {
                 label: 'Grade E',
-                title: 'Rata-rata IN NC Grade E (309) / bulan',
+                title: `IN NC Grade E (309)${unitSuffix}`,
                 dot: 'bg-yellow-500',
                 value: isTon ? formatTon(avgMonthlyChartData.avgETon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgEQty)),
               },
               {
                 label: 'Bahan Repair',
-                title: 'Rata-rata Bahan Repair (261) / bulan',
+                title: `Bahan Repair (261)${unitSuffix}`,
                 dot: 'bg-orange-500',
                 value: isTon ? formatTon(avgMonthlyChartData.avgOutRepTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgOutRepQty)),
               },
               {
                 label: 'Hasil OK',
-                title: 'Rata-rata Hasil OK Prime (101) / bulan',
+                title: `Hasil OK Prime (101)${unitSuffix}`,
                 dot: 'bg-emerald-500',
                 value: isTon ? formatTon(avgMonthlyChartData.avgInPrimeTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgInPrimeQty)),
               },
               {
                 label: 'Reject Repair',
-                title: 'Rata-rata Reject Repair (DG) / bulan',
+                title: `Reject Repair (DG)${unitSuffix}`,
                 dot: 'bg-red-500',
                 value: isTon ? formatTon(avgMonthlyChartData.avgRejectTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgRejectQty)),
                 span2: true,
@@ -1531,7 +1564,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
               <CustomizableCard
                 key={card.id}
                 id={card.id}
-                title={selectedGudang !== 'ALL' ? `Rata-rata / Bulan (${selectedGudang})` : "Rata-rata NC / Bulan"}
+                title={cardTitle}
                 subtitle={avgMonthlyChartData.periodLabel}
                 icon={BarChart3}
                 width={card.width}
@@ -1542,33 +1575,52 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                 onMoveRight={() => handleMove(index, 'right')}
                 onWidthChange={(w) => handleWidthChange(card.id, w)}
                 badge={
-                  <div className="inline-flex items-center rounded-md border border-[#e3dfd8] bg-[#f7f5f1] p-0.5 text-[10px] font-bold">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setAvgUnitMode('ton');
-                      }}
-                      className={cn(
-                        'px-2 py-0.5 rounded transition-colors cursor-pointer',
-                        isTon ? 'bg-[#006041] text-white' : 'text-[#59575c] hover:text-[#1a4034]'
-                      )}
-                    >
-                      Ton
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setAvgUnitMode('qty');
-                      }}
-                      className={cn(
-                        'px-2 py-0.5 rounded transition-colors cursor-pointer',
-                        !isTon ? 'bg-[#006041] text-white' : 'text-[#59575c] hover:text-[#1a4034]'
-                      )}
-                    >
-                      Pcs
-                    </button>
+                  <div className="flex items-center gap-1.5">
+                    {availableAvgMonths.length > 0 && (
+                      <select
+                        value={effectiveAvgMonth}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          setSelectedAvgMonth(e.target.value);
+                        }}
+                        className="rounded-md border border-[#e3dfd8] bg-[#f7f5f1] px-2 py-1 text-[10px] font-bold text-[#1a4034] focus:outline-hidden focus:border-[#006041] cursor-pointer"
+                        title="Pilih bulan untuk grafik NC bulanan"
+                      >
+                        {availableAvgMonths.map((mk) => (
+                          <option key={mk} value={mk}>{formatMonthKeyLabel(mk)}</option>
+                        ))}
+                        {availableAvgMonths.length > 1 && <option value="ALL">Semua (Avg)</option>}
+                      </select>
+                    )}
+                    <div className="inline-flex items-center rounded-md border border-[#e3dfd8] bg-[#f7f5f1] p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAvgUnitMode('ton');
+                        }}
+                        className={cn(
+                          'px-2 py-0.5 rounded transition-colors cursor-pointer',
+                          isTon ? 'bg-[#006041] text-white' : 'text-[#59575c] hover:text-[#1a4034]'
+                        )}
+                      >
+                        Ton
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAvgUnitMode('qty');
+                        }}
+                        className={cn(
+                          'px-2 py-0.5 rounded transition-colors cursor-pointer',
+                          !isTon ? 'bg-[#006041] text-white' : 'text-[#59575c] hover:text-[#1a4034]'
+                        )}
+                      >
+                        Pcs
+                      </button>
+                    </div>
                   </div>
                 }
               >
@@ -1591,8 +1643,8 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                                 },
                                 label: (ctx) =>
                                   isTon
-                                    ? ` ${(ctx.parsed.y || 0).toFixed(3)} Ton / bulan`
-                                    : ` ${(ctx.parsed.y || 0).toLocaleString('id-ID')} Pcs / bulan`,
+                                    ? ` ${(ctx.parsed.y || 0).toFixed(3)} Ton${unitSuffix}`
+                                    : ` ${(ctx.parsed.y || 0).toLocaleString('id-ID')} Pcs${unitSuffix}`,
                               },
                             },
                           },
