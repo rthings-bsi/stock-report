@@ -5,7 +5,7 @@ import {
   NCProgressAggInput,
   buildNCProgressBuckets,
   getCachedNcProgressSummary,
-  getNCDedupeKey,
+  selectAuthoritativeNCRows,
   setCachedNcProgressSummary,
 } from '@/lib/ncProgressSummary';
 
@@ -14,7 +14,7 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 const SLIM_COLUMNS =
-  'id,snapshot_key,posting_date,entry_date,movement_type,transaction_type,work_center,storage_location,material,material_description,batch,text,quantity,qty_in_un_of_entry,kg_gi,kg_gr,material_document,material_doc_item';
+  'id,snapshot_key,posting_date,entry_date,movement_type,transaction_type,work_center,storage_location,material,material_description,batch,text,quantity,qty_in_un_of_entry,kg_gi,kg_gr,material_document,material_doc_item,user_name';
 const PAGE_SIZE = 1000;
 const MAX_ROWS_CAP = 60_000;
 
@@ -53,19 +53,9 @@ function mapSlimDbRow(r: any): NCProgressAggInput {
     kgGR: Number(r.kg_gr) || 0,
     materialDocument: r.material_document,
     materialDocItem: r.material_doc_item,
+    userName: r.user_name,
+    snapshotKey: r.snapshot_key,
   };
-}
-
-function dedupeOrderedRows(rows: NCProgressAggInput[]): NCProgressAggInput[] {
-  const seen = new Set<string>();
-  const unique: NCProgressAggInput[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const key = getNCDedupeKey(rows[i]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(rows[i]);
-  }
-  return unique;
 }
 
 async function fetchSummaryFromSupabase() {
@@ -111,7 +101,7 @@ async function fetchSummaryFromSupabase() {
     if (allRaw[i].snapshot_key) snapSet.add(String(allRaw[i].snapshot_key));
   }
 
-  const deduped = dedupeOrderedRows(allRaw.map(mapSlimDbRow));
+  const deduped = selectAuthoritativeNCRows(allRaw.map(mapSlimDbRow));
   return buildNCProgressBuckets(deduped, snapSet.size);
 }
 
@@ -138,12 +128,14 @@ function fetchSummaryFromSqlite() {
       const parsed = JSON.parse(r.nc_progress_data);
       if (Array.isArray(parsed) && parsed.length > 0) {
         snapSet.add(r.snapshot_key);
-        allTx.push(...parsed);
+        for (let j = 0; j < parsed.length; j++) {
+          allTx.push({ ...parsed[j], snapshotKey: r.snapshot_key });
+        }
       }
     } catch {}
   }
 
-  const deduped = dedupeOrderedRows(allTx);
+  const deduped = selectAuthoritativeNCRows(allTx);
   return buildNCProgressBuckets(deduped, snapSet.size);
 }
 

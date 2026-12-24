@@ -43,6 +43,8 @@ export interface NCProgressAggInput {
   kgGR?: number;
   materialDocument?: string;
   materialDocItem?: string;
+  userName?: string;
+  snapshotKey?: string;
 }
 
 export function dateToSortNum(ddmmyyyy: string): number {
@@ -72,8 +74,15 @@ export function isGradeETransaction(tx: Pick<NCProgressAggInput, 'batch' | 'text
 export function isCleanNCTransaction(t: NCProgressAggInput): boolean {
   const m = String(t.movementType || '').trim();
   const wc = String(t.workCenter || '').trim().toUpperCase();
+  const doc = String(t.materialDocument || '').trim().toUpperCase();
+  const usr = String(t.userName || '').trim().toUpperCase();
   const isRepWC = wc.startsWith('REP');
   const txType = t.transactionType;
+
+  // Exclude fallback non-SAP rows (e.g. stock snapshot accidentally uploaded into Progress NC)
+  if (doc.startsWith('DOC-') && usr === 'SYSTEM') {
+    return false;
+  }
 
   if (
     m === '261' || m.startsWith('261') ||
@@ -94,7 +103,14 @@ export function isCleanNCTransaction(t: NCProgressAggInput): boolean {
 
   if (txType === 'IN_NC' || m === '309' || m.startsWith('309')) {
     const b = (t.batch || '').trim().toUpperCase();
-    return b.endsWith('C') || b.endsWith('E');
+    if (!b.endsWith('C') && !b.endsWith('E')) return false;
+    // In SAP MVT 309 (transfer posting), odd Material Doc.Item (1,3,5...) is the FROM/OUT leg
+    // (e.g. E->C or E->A); only even Material Doc.Item (2,4,6...) is the receiving IN leg into NC.
+    const itemNum = Number(String(t.materialDocItem || '').trim());
+    if (/^\d{8,12}$/.test(doc) && Number.isInteger(itemNum) && itemNum > 0 && itemNum % 2 === 1) {
+      return false;
+    }
+    return true;
   }
 
   return true;
@@ -117,6 +133,75 @@ export function getNCDedupeKey(t: NCProgressAggInput): string {
   const qty = Number(t.quantity || t.kgGI || t.kgGR || 0);
   const pcs = Number(t.qtyInUnOfEntry || 0);
   return `NODOC|${dt}|${mvt}|${sloc}|${mat}|${batch}|${qty}|${pcs}`;
+}
+
+/**
+ * Selects authoritative NC Progress rows across overlapping snapshots without losing daily rows
+ * or resurrecting cancelled/reversed documents from stale daily pulls:
+ * 1. Drops synthetic fallback non-SAP rows (`DOC-*` + `SYSTEM`).
+ * 2. When a multi-day re-pull snapshot (>= 5 distinct posting dates) covers a posting date strictly
+ *    before that snapshot's latest posting date, uses only the latest such multi-day snapshot for
+ *    that date (superseding stale daily rows that were later cancelled/reversed in SAP).
+ * 3. For all other dates, keeps rows from daily snapshots and deduplicates globally by
+ *    `materialDocument | materialDocItem | movementType | batch` (first occurrence wins, so callers
+ *    should order input newest-first).
+ */
+export function selectAuthoritativeNCRows(rows: NCProgressAggInput[]): NCProgressAggInput[] {
+  const validRows: Array<{ row: NCProgressAggInput; date: string; dateNum: number; snap: string }> = [];
+  const snapStats = new Map<string, { dates: Set<string>; maxDateNum: number }>();
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const doc = String(row.materialDocument || '').trim().toUpperCase();
+    const usr = String(row.userName || '').trim().toUpperCase();
+    if (doc.startsWith('DOC-') && usr === 'SYSTEM') continue;
+
+    const date = formatExcelDate(row.postingDate || row.entryDate);
+    const dateNum = dateToSortNum(date);
+    if (!dateNum) continue;
+
+    const snap = String(row.snapshotKey || '');
+    validRows.push({ row, date, dateNum, snap });
+
+    if (snap) {
+      let st = snapStats.get(snap);
+      if (!st) {
+        st = { dates: new Set<string>(), maxDateNum: 0 };
+        snapStats.set(snap, st);
+      }
+      st.dates.add(date);
+      if (dateNum > st.maxDateNum) st.maxDateNum = dateNum;
+    }
+  }
+
+  // Pick latest authoritative multi-day snapshot (>= 5 dates) per posting date (strictly before snap maxDate)
+  const authSnapByDate = new Map<string, string>();
+  for (let i = 0; i < validRows.length; i++) {
+    const { date, dateNum, snap } = validRows[i];
+    if (!snap) continue;
+    const st = snapStats.get(snap);
+    if (!st || st.dates.size < 5 || dateNum >= st.maxDateNum) continue;
+
+    const prev = authSnapByDate.get(date);
+    if (!prev || snap > prev) {
+      authSnapByDate.set(date, snap);
+    }
+  }
+
+  const seen = new Set<string>();
+  const result: NCProgressAggInput[] = [];
+  for (let i = 0; i < validRows.length; i++) {
+    const { row, date, snap } = validRows[i];
+    const authSnap = authSnapByDate.get(date);
+    if (authSnap && snap !== authSnap) continue;
+
+    const key = getNCDedupeKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(row);
+  }
+
+  return result;
 }
 
 export function buildNCProgressBuckets(
