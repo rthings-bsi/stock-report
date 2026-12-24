@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Chart as ChartJS,
   registerables
@@ -69,7 +70,11 @@ import {
   Eye,
   BarChart3,
   PieChart,
-  Table2
+  Table2,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown
 } from 'lucide-react';
 import { CustomizableCard, CardWidth } from './CustomizableCard';
 import {
@@ -108,12 +113,269 @@ const DEFAULT_CARDS: CardState[] = [
 ];
 
 const SHORT_MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const FULL_MONTHS_ID = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
 
 function formatMonthKeyLabel(ym: string): string {
   const [y, m] = ym.split('-');
   const idx = Number(m) - 1;
   return idx >= 0 && idx < 12 ? `${SHORT_MONTHS_ID[idx]} ${y}` : ym;
 }
+
+function parseDdMmYyyy(str: string): { year: number; month: number; day: number } | null {
+  const m = String(str || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return null;
+  return { day: Number(m[1]), month: Number(m[2]) - 1, year: Number(m[3]) };
+}
+
+interface MiniDateCalendarPopupProps {
+  value: string; // DD/MM/YYYY or 'ALL'
+  availableDates: string[]; // sorted newest-first
+  onChange: (nextDate: string) => void;
+}
+
+const MiniDateCalendarPopup: React.FC<MiniDateCalendarPopupProps> = ({
+  value,
+  availableDates,
+  onChange,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [popupPos, setPopupPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+
+  const initialParsed =
+    (value !== 'ALL' ? parseDdMmYyyy(value) : null) ||
+    (availableDates[0] ? parseDdMmYyyy(availableDates[0]) : null);
+  const [viewYear, setViewYear] = useState(initialParsed?.year ?? new Date().getFullYear());
+  const [viewMonth, setViewMonth] = useState(initialParsed?.month ?? new Date().getMonth());
+
+  const availableSet = useMemo(() => new Set(availableDates), [availableDates]);
+
+  const openPopup = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const parsed =
+      (value !== 'ALL' ? parseDdMmYyyy(value) : null) ||
+      (availableDates[0] ? parseDdMmYyyy(availableDates[0]) : null);
+    if (parsed) {
+      setViewYear(parsed.year);
+      setViewMonth(parsed.month);
+    }
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const popupWidth = 248;
+      const popupEstHeight = 290;
+      const left = Math.max(8, Math.min(rect.right - popupWidth, window.innerWidth - popupWidth - 8));
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top =
+        spaceBelow < popupEstHeight && rect.top > popupEstHeight
+          ? rect.top - popupEstHeight - 6
+          : rect.bottom + 6;
+      setPopupPos({ top, left });
+    }
+    setOpen(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handleClickOutside = (ev: MouseEvent) => {
+      const target = ev.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popupRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const handleKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setOpen(false);
+    };
+    const handleScrollOrResize = () => setOpen(false);
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, [open]);
+
+  const calendarCells = useMemo(() => {
+    const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay(); // 0 = Min
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const cells: Array<{ day: number; dateStr: string; hasData: boolean } | null> = [];
+    for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${String(day).padStart(2, '0')}/${String(viewMonth + 1).padStart(2, '0')}/${viewYear}`;
+      cells.push({ day, dateStr, hasData: availableSet.has(dateStr) });
+    }
+    return cells;
+  }, [viewYear, viewMonth, availableSet]);
+
+  const goPrevMonth = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (viewMonth === 0) {
+      setViewMonth(11);
+      setViewYear((y) => y - 1);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const goNextMonth = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear((y) => y + 1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={openPopup}
+        className="inline-flex items-center gap-1.5 rounded-md border border-[#b8cfc6] bg-[#f7f5f1] hover:bg-[#e7f0ee] px-2 py-1 text-[10px] font-bold text-[#1a4034] transition-colors cursor-pointer whitespace-nowrap"
+        title="Pilih tanggal mutasi untuk diagram donat"
+      >
+        <Calendar className="h-3 w-3 text-[#006041] shrink-0" />
+        <span className="font-tabular">{value === 'ALL' ? 'Semua' : value}</span>
+        <ChevronDown className={cn('h-3 w-3 text-[#787470] transition-transform', open && 'rotate-180')} />
+      </button>
+
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popupRef}
+            onClick={(e) => e.stopPropagation()}
+            style={{ top: popupPos.top, left: popupPos.left, width: 248 }}
+            className="fixed z-9999 rounded-2xl border border-[#e6e2db] bg-white p-3 shadow-xl animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between px-0.5 mb-2">
+              <span className="font-extrabold text-[#1a4034] text-xs flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#006041]" />
+                {FULL_MONTHS_ID[viewMonth]} {viewYear}
+              </span>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={goPrevMonth}
+                  className="p-1 rounded-full hover:bg-[#e7f0ee] text-[#1a4034] transition-colors cursor-pointer"
+                  title="Bulan Sebelumnya"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={goNextMonth}
+                  className="p-1 rounded-full hover:bg-[#e7f0ee] text-[#1a4034] transition-colors cursor-pointer"
+                  title="Bulan Berikutnya"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#97a259] mb-1">
+              <span>M</span>
+              <span>S</span>
+              <span>S</span>
+              <span>R</span>
+              <span>K</span>
+              <span>J</span>
+              <span>S</span>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center font-tabular">
+              {calendarCells.map((cell, idx) => {
+                if (!cell) return <div key={`empty-${idx}`} className="h-7 w-7" />;
+                const isSelected = value === cell.dateStr;
+                return (
+                  <button
+                    key={cell.dateStr}
+                    type="button"
+                    disabled={!cell.hasData}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChange(cell.dateStr);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      'h-7 w-7 rounded-full flex flex-col items-center justify-center text-[11px] transition-all relative mx-auto',
+                      isSelected
+                        ? 'bg-[#006041] text-white font-bold shadow-2xs cursor-pointer'
+                        : cell.hasData
+                        ? 'bg-[#e7f0ee] text-[#006041] hover:bg-[#d4e5e0] border border-[#b2d2c7] font-bold cursor-pointer'
+                        : 'text-[#c9c4bb] cursor-not-allowed font-normal'
+                    )}
+                  >
+                    <span>{cell.day}</span>
+                    {cell.hasData && !isSelected && (
+                      <span className="absolute bottom-0.5 h-1 w-1 rounded-full bg-[#006041]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-2.5 pt-2 border-t border-[#efece6] flex items-center gap-1.5">
+              {availableDates[0] && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChange(availableDates[0]);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    'flex-1 rounded-lg px-2 py-1 text-[10px] font-bold border transition-colors cursor-pointer',
+                    value === availableDates[0]
+                      ? 'bg-[#006041] text-white border-[#006041]'
+                      : 'bg-[#f7f5f1] text-[#1a4034] border-[#e6e2db] hover:bg-[#e7f0ee]'
+                  )}
+                >
+                  Terbaru
+                </button>
+              )}
+              {availableDates.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChange('ALL');
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    'flex-1 rounded-lg px-2 py-1 text-[10px] font-bold border transition-colors cursor-pointer',
+                    value === 'ALL'
+                      ? 'bg-[#006041] text-white border-[#006041]'
+                      : 'bg-[#f7f5f1] text-[#1a4034] border-[#e6e2db] hover:bg-[#e7f0ee]'
+                  )}
+                >
+                  Semua ({availableDates.length})
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 interface GroupedNCItem {
   id: string;
@@ -1309,7 +1571,6 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
 
           // CARD 2: DONUT CHART (MUTASI PER TANGGAL - 3D FLIP MODE TONASE & QTY)
           if (card.id === 'chart-nc-donut') {
-            const shortDate = effectiveDonutDate !== 'ALL' ? effectiveDonutDate.slice(0, 5) : '';
             const donutSubtitle =
               effectiveDonutDate === 'ALL'
                 ? selectedGudang !== 'ALL'
@@ -1334,21 +1595,11 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                 onWidthChange={(w) => handleWidthChange(card.id, w)}
                 badge={
                   availableDonutDates.length > 0 ? (
-                    <select
+                    <MiniDateCalendarPopup
                       value={effectiveDonutDate}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => {
-                        e.stopPropagation();
-                        setSelectedDonutDate(e.target.value);
-                      }}
-                      className="rounded-md border border-[#e3dfd8] bg-[#f7f5f1] px-2 py-1 text-[10px] font-bold text-[#1a4034] focus:outline-hidden focus:border-[#006041] cursor-pointer"
-                      title="Pilih tanggal mutasi untuk diagram donat"
-                    >
-                      {availableDonutDates.map((d) => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                      {availableDonutDates.length > 1 && <option value="ALL">Semua</option>}
-                    </select>
+                      availableDates={availableDonutDates}
+                      onChange={setSelectedDonutDate}
+                    />
                   ) : undefined
                 }
               >
@@ -1403,7 +1654,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                               {formatTon(donutChartData.totalTon, { decimals: 2 })}
                             </span>
                             <span className="text-[10px] font-bold text-[#787470] uppercase tracking-widest mt-0.5">
-                              {shortDate ? `TON • ${shortDate}` : 'TOTAL TON'}
+                              TOTAL TON
                             </span>
                           </div>
                         </div>
@@ -1475,7 +1726,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                               {formatQty(donutChartData.totalQty)}
                             </span>
                             <span className="text-[10px] font-bold text-[#787470] uppercase tracking-widest mt-0.5">
-                              {shortDate ? `PCS • ${shortDate}` : 'TOTAL PCS'}
+                              TOTAL PCS
                             </span>
                           </div>
                         </div>
