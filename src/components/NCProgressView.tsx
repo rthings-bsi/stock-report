@@ -94,10 +94,29 @@ interface CardState {
 }
 
 const DEFAULT_CARDS: CardState[] = [
-  { id: 'chart-nc-bar', width: 'col-span-8' },
+  { id: 'chart-nc-bar', width: 'col-span-4' },
   { id: 'chart-nc-donut', width: 'col-span-4' },
+  { id: 'chart-nc-avg-monthly', width: 'col-span-4' },
   { id: 'table-nc-progress', width: 'col-span-12' }
 ];
+
+const SHORT_MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function formatMonthKeyLabel(ym: string): string {
+  const [y, m] = ym.split('-');
+  const idx = Number(m) - 1;
+  return idx >= 0 && idx < 12 ? `${SHORT_MONTHS_ID[idx]} ${y}` : ym;
+}
+
+function isGradeETransaction(tx: NCProgressTransaction): boolean {
+  const b = (tx.batch || '').trim().toUpperCase();
+  return (
+    b.endsWith('E') ||
+    (!b.endsWith('C') &&
+      ((tx.text || '').toUpperCase().includes('GRADE E') ||
+        (tx.materialDescription || '').toUpperCase().includes('GRADE E')))
+  );
+}
 
 interface GroupedNCItem {
   id: string;
@@ -164,44 +183,52 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
   // Sorting state
   const [sortField, setSortField] = useState<string>('postingDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [avgUnitMode, setAvgUnitMode] = useState<'ton' | 'qty'>('ton');
 
   // Customizable Cards & Layout state
   const [cards, setCards] = useState<CardState[]>(DEFAULT_CARDS);
-  const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
-    setIsMounted(true);
     try {
-      const saved = localStorage.getItem('spindo_layout_nc_progress_v1');
+      const saved = localStorage.getItem('spindo_layout_nc_progress_v4');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const validIds = new Set(DEFAULT_CARDS.map((c) => c.id));
           const validSaved = parsed.filter((c: CardState) => validIds.has(c.id));
-          DEFAULT_CARDS.forEach((dc) => {
+          DEFAULT_CARDS.forEach((dc, dcIdx) => {
             if (!validSaved.some((c: CardState) => c.id === dc.id)) {
-              validSaved.push(dc);
+              validSaved.splice(Math.min(dcIdx, validSaved.length), 0, dc);
             }
           });
           setCards(validSaved);
+          return;
         }
       }
     } catch {}
+    setCards(DEFAULT_CARDS);
   }, []);
 
-  useEffect(() => {
-    if (!isMounted) return;
+  const persistCardsLayout = (next: CardState[]) => {
     try {
-      localStorage.setItem('spindo_layout_nc_progress_v1', JSON.stringify(cards));
+      localStorage.setItem('spindo_layout_nc_progress_v4', JSON.stringify(next));
     } catch {}
-  }, [cards, isMounted]);
+  };
 
   const handleWidthChange = (id: string, newWidth: CardWidth) => {
-    setCards((prev) => resizeCard(prev, id, newWidth));
+    setCards((prev) => {
+      const next = resizeCard(prev, id, newWidth);
+      persistCardsLayout(next);
+      return next;
+    });
   };
 
   const handleMove = (index: number, direction: 'left' | 'right') => {
-    setCards((prev) => moveCard(prev, index, direction));
+    setCards((prev) => {
+      const next = moveCard(prev, index, direction);
+      persistCardsLayout(next);
+      return next;
+    });
   };
 
   // Sync external props data
@@ -322,8 +349,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
 
       // Filter grade untuk IN_NC (Grade C vs Grade E)
       if (activeSubTab === 'in_nc' && selectedGrade !== 'ALL') {
-        const b = (t.batch || '').trim().toUpperCase();
-        const isGradeE = b.endsWith('E') || (!b.endsWith('C') && ((t.text || '').toUpperCase().includes('GRADE E') || (t.materialDescription || '').toUpperCase().includes('GRADE E')));
+        const isGradeE = isGradeETransaction(t);
         if (selectedGrade === 'Grade C' && isGradeE) return false;
         if (selectedGrade === 'Grade E' && !isGradeE) return false;
       }
@@ -700,8 +726,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
       if (!gdMap[g]) gdMap[g] = { ncInGradeC: 0, ncInGradeE: 0, outRep: 0, inPrime: 0, reject: 0 };
       const ton = (tx.quantity || tx.kgGI || tx.kgGR || 0) / 1000;
       if (tx.transactionType === 'IN_NC') {
-        const b = (tx.batch || '').trim().toUpperCase();
-        if (b.endsWith('E') || (!b.endsWith('C') && ((tx.text || '').toUpperCase().includes('GRADE E') || (tx.materialDescription || '').toUpperCase().includes('GRADE E')))) {
+        if (isGradeETransaction(tx)) {
           gdMap[g].ncInGradeE += ton;
         } else {
           gdMap[g].ncInGradeC += ton;
@@ -855,8 +880,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
       const ton = (tx.quantity || tx.kgGI || tx.kgGR || 0) / 1000;
       const qty = tx.qtyInUnOfEntry || 0;
       if (tx.transactionType === 'IN_NC') {
-        const b = (tx.batch || '').trim().toUpperCase();
-        if (b.endsWith('E') || (!b.endsWith('C') && ((tx.text || '').toUpperCase().includes('GRADE E') || (tx.materialDescription || '').toUpperCase().includes('GRADE E')))) {
+        if (isGradeETransaction(tx)) {
           totalNCInGradeETon += ton;
           totalNCInGradeEQty += qty;
         } else {
@@ -968,6 +992,146 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
       chartData: chartDataTon,
       chartDataTon,
       chartDataQty
+    };
+  }, [pipeFilteredTransactions, selectedGudang]);
+
+  // Chart Data: Rata-rata Mutasi NC & Repair per Bulan
+  const avgMonthlyChartData = useMemo(() => {
+    const monthSet = new Set<string>();
+    let totalCTon = 0;
+    let totalETon = 0;
+    let totalOutRepTon = 0;
+    let totalInPrimeTon = 0;
+
+    let totalCQty = 0;
+    let totalEQty = 0;
+    let totalOutRepQty = 0;
+    let totalInPrimeQty = 0;
+
+    pipeFilteredTransactions.forEach((tx) => {
+      if (
+        tx.transactionType !== 'IN_NC' &&
+        tx.transactionType !== 'OUT_REPAIR' &&
+        tx.transactionType !== 'OUT_REPAIR_RETURN' &&
+        tx.transactionType !== 'IN_OK_PRIME'
+      ) {
+        return;
+      }
+      if (selectedGudang !== 'ALL') {
+        const g = normalizeGudang(tx.storageLocation);
+        if (g !== selectedGudang && tx.storageLocation !== selectedGudang) return;
+      }
+      const dayKey = formatExcelDate(tx.postingDate || tx.entryDate);
+      const m = dayKey.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (m) {
+        monthSet.add(`${m[3]}-${m[2]}`);
+      }
+      const ton = (tx.quantity || tx.kgGI || tx.kgGR || 0) / 1000;
+      const qty = tx.qtyInUnOfEntry || 0;
+      if (tx.transactionType === 'IN_NC') {
+        if (isGradeETransaction(tx)) {
+          totalETon += ton;
+          totalEQty += qty;
+        } else {
+          totalCTon += ton;
+          totalCQty += qty;
+        }
+      } else if (tx.transactionType === 'OUT_REPAIR') {
+        totalOutRepTon += ton;
+        totalOutRepQty += qty;
+      } else if (tx.transactionType === 'OUT_REPAIR_RETURN') {
+        totalOutRepTon = Math.max(0, totalOutRepTon - ton);
+        totalOutRepQty = Math.max(0, totalOutRepQty - qty);
+      } else if (tx.transactionType === 'IN_OK_PRIME') {
+        totalInPrimeTon += ton;
+        totalInPrimeQty += qty;
+      }
+    });
+
+    const totalRejectTon = Math.max(0, totalOutRepTon - totalInPrimeTon);
+    const totalRejectQty = Math.max(0, totalOutRepQty - totalInPrimeQty);
+
+    const sortedMonths = Array.from(monthSet).sort();
+    const activeMonths = sortedMonths.length;
+    const periodLabel =
+      activeMonths === 0
+        ? 'Belum ada data tanggal'
+        : activeMonths === 1
+        ? `${formatMonthKeyLabel(sortedMonths[0])} • 1 bln`
+        : `${formatMonthKeyLabel(sortedMonths[0])} – ${formatMonthKeyLabel(sortedMonths[activeMonths - 1])} • ${activeMonths} bln`;
+
+    const divisor = activeMonths > 0 ? activeMonths : 1;
+    const avgCTon = activeMonths > 0 ? totalCTon / divisor : 0;
+    const avgETon = activeMonths > 0 ? totalETon / divisor : 0;
+    const avgOutRepTon = activeMonths > 0 ? totalOutRepTon / divisor : 0;
+    const avgInPrimeTon = activeMonths > 0 ? totalInPrimeTon / divisor : 0;
+    const avgRejectTon = activeMonths > 0 ? totalRejectTon / divisor : 0;
+
+    const avgCQty = activeMonths > 0 ? totalCQty / divisor : 0;
+    const avgEQty = activeMonths > 0 ? totalEQty / divisor : 0;
+    const avgOutRepQty = activeMonths > 0 ? totalOutRepQty / divisor : 0;
+    const avgInPrimeQty = activeMonths > 0 ? totalInPrimeQty / divisor : 0;
+    const avgRejectQty = activeMonths > 0 ? totalRejectQty / divisor : 0;
+
+    const labels = ['Grade C', 'Grade E', 'Repair', 'Hasil OK', 'Reject'];
+    const fullLabels = ['Grade C', 'Grade E', 'Bahan Repair', 'Hasil OK', 'Reject Repair'];
+    const bgColors = ['#3b82f6', '#eab308', '#f97316', '#10b981', '#ef4444'];
+    const hoverColors = ['#2563eb', '#ca8a04', '#ea580c', '#059669', '#dc2626'];
+
+    return {
+      activeMonths,
+      periodLabel,
+      fullLabels,
+      avgCTon,
+      avgETon,
+      avgOutRepTon,
+      avgInPrimeTon,
+      avgRejectTon,
+      avgCQty,
+      avgEQty,
+      avgOutRepQty,
+      avgInPrimeQty,
+      avgRejectQty,
+      chartDataTon: {
+        labels,
+        datasets: [
+          {
+            label: 'Rata-rata / Bulan (Ton)',
+            data: [
+              parseFloat(avgCTon.toFixed(3)),
+              parseFloat(avgETon.toFixed(3)),
+              parseFloat(avgOutRepTon.toFixed(3)),
+              parseFloat(avgInPrimeTon.toFixed(3)),
+              parseFloat(avgRejectTon.toFixed(3)),
+            ],
+            backgroundColor: bgColors,
+            hoverBackgroundColor: hoverColors,
+            borderRadius: 6,
+            borderSkipped: false as const,
+            maxBarThickness: 42,
+          },
+        ],
+      },
+      chartDataQty: {
+        labels,
+        datasets: [
+          {
+            label: 'Rata-rata / Bulan (Pcs)',
+            data: [
+              Math.round(avgCQty),
+              Math.round(avgEQty),
+              Math.round(avgOutRepQty),
+              Math.round(avgInPrimeQty),
+              Math.round(avgRejectQty),
+            ],
+            backgroundColor: bgColors,
+            hoverBackgroundColor: hoverColors,
+            borderRadius: 6,
+            borderSkipped: false as const,
+            maxBarThickness: 42,
+          },
+        ],
+      },
     };
   }, [pipeFilteredTransactions, selectedGudang]);
 
@@ -1219,8 +1383,8 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                           {[
                             { label: 'Grade C', title: 'IN NC Grade C (309)', dot: 'bg-blue-500', value: formatTon(donutChartData.totalNCInGradeCTon, { decimals: 2 }) },
                             { label: 'Grade E', title: 'IN NC Grade E (309)', dot: 'bg-yellow-500', value: formatTon(donutChartData.totalNCInGradeETon, { decimals: 2 }) },
-                            { label: 'Repair 261', title: 'Bahan Repair (261)', dot: 'bg-orange-500', value: formatTon(donutChartData.totalOutRepTon, { decimals: 2 }) },
-                            { label: 'Hasil 101', title: 'Hasil Repair Prime (101)', dot: 'bg-emerald-500', value: formatTon(donutChartData.totalInPrimeTon, { decimals: 2 }) },
+                            { label: 'Bahan Repair', title: 'Bahan Repair (261)', dot: 'bg-orange-500', value: formatTon(donutChartData.totalOutRepTon, { decimals: 2 }) },
+                            { label: 'Hasil OK', title: 'Hasil Repair Prime (101)', dot: 'bg-emerald-500', value: formatTon(donutChartData.totalInPrimeTon, { decimals: 2 }) },
                             { label: 'Reject Repair', title: 'Reject Repair (DG)', dot: 'bg-red-500', value: formatTon(donutChartData.totalRejectTon, { decimals: 2 }), span2: true },
                           ].map((item) => (
                             <div
@@ -1291,8 +1455,8 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                           {[
                             { label: 'Grade C', title: 'IN NC Grade C (309)', dot: 'bg-blue-500', value: formatQty(donutChartData.totalNCInGradeCQty) },
                             { label: 'Grade E', title: 'IN NC Grade E (309)', dot: 'bg-yellow-500', value: formatQty(donutChartData.totalNCInGradeEQty) },
-                            { label: 'Repair 261', title: 'Bahan Repair (261)', dot: 'bg-orange-500', value: formatQty(donutChartData.totalOutRepQty) },
-                            { label: 'Hasil 101', title: 'Hasil Repair Prime (101)', dot: 'bg-emerald-500', value: formatQty(donutChartData.totalInPrimeQty) },
+                            { label: 'Bahan Repair', title: 'Bahan Repair (261)', dot: 'bg-orange-500', value: formatQty(donutChartData.totalOutRepQty) },
+                            { label: 'Hasil OK', title: 'Hasil Repair Prime (101)', dot: 'bg-emerald-500', value: formatQty(donutChartData.totalInPrimeQty) },
                             { label: 'Reject Repair', title: 'Reject Repair (DG)', dot: 'bg-red-500', value: formatQty(donutChartData.totalRejectQty), span2: true },
                           ].map((item) => (
                             <div
@@ -1314,6 +1478,160 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                           ))}
                         </div>
                       </div>
+                    </div>
+                  </div>
+                )}
+              </CustomizableCard>
+            );
+          }
+
+          // CARD 2B: RATA-RATA NC & REPAIR PER BULAN
+          if (card.id === 'chart-nc-avg-monthly') {
+            const isTon = avgUnitMode === 'ton';
+            const summaryItems = [
+              {
+                label: 'Grade C',
+                title: 'Rata-rata IN NC Grade C (309) / bulan',
+                dot: 'bg-blue-500',
+                value: isTon ? formatTon(avgMonthlyChartData.avgCTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgCQty)),
+              },
+              {
+                label: 'Grade E',
+                title: 'Rata-rata IN NC Grade E (309) / bulan',
+                dot: 'bg-yellow-500',
+                value: isTon ? formatTon(avgMonthlyChartData.avgETon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgEQty)),
+              },
+              {
+                label: 'Bahan Repair',
+                title: 'Rata-rata Bahan Repair (261) / bulan',
+                dot: 'bg-orange-500',
+                value: isTon ? formatTon(avgMonthlyChartData.avgOutRepTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgOutRepQty)),
+              },
+              {
+                label: 'Hasil OK',
+                title: 'Rata-rata Hasil OK Prime (101) / bulan',
+                dot: 'bg-emerald-500',
+                value: isTon ? formatTon(avgMonthlyChartData.avgInPrimeTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgInPrimeQty)),
+              },
+              {
+                label: 'Reject Repair',
+                title: 'Rata-rata Reject Repair (DG) / bulan',
+                dot: 'bg-red-500',
+                value: isTon ? formatTon(avgMonthlyChartData.avgRejectTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgRejectQty)),
+                span2: true,
+              },
+            ];
+            return (
+              <CustomizableCard
+                key={card.id}
+                id={card.id}
+                title={selectedGudang !== 'ALL' ? `Rata-rata / Bulan (${selectedGudang})` : "Rata-rata NC / Bulan"}
+                subtitle={avgMonthlyChartData.periodLabel}
+                icon={BarChart3}
+                width={card.width}
+                isCustomizing={isCustomizing}
+                canMoveLeft={index > 0}
+                canMoveRight={index < cards.length - 1}
+                onMoveLeft={() => handleMove(index, 'left')}
+                onMoveRight={() => handleMove(index, 'right')}
+                onWidthChange={(w) => handleWidthChange(card.id, w)}
+                badge={
+                  <div className="inline-flex items-center rounded-md border border-[#e3dfd8] bg-[#f7f5f1] p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAvgUnitMode('ton');
+                      }}
+                      className={cn(
+                        'px-2 py-0.5 rounded transition-colors cursor-pointer',
+                        isTon ? 'bg-[#006041] text-white' : 'text-[#59575c] hover:text-[#1a4034]'
+                      )}
+                    >
+                      Ton
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAvgUnitMode('qty');
+                      }}
+                      className={cn(
+                        'px-2 py-0.5 rounded transition-colors cursor-pointer',
+                        !isTon ? 'bg-[#006041] text-white' : 'text-[#59575c] hover:text-[#1a4034]'
+                      )}
+                    >
+                      Pcs
+                    </button>
+                  </div>
+                }
+              >
+                {(expanded) => (
+                  <div className="w-full h-full min-h-[300px] flex flex-col justify-between">
+                    <div className={cn("w-full my-auto", expanded ? "h-72 sm:h-80" : "h-40 sm:h-44")}>
+                      <Bar
+                        data={isTon ? avgMonthlyChartData.chartDataTon : avgMonthlyChartData.chartDataQty}
+                        options={{
+                          responsive: true,
+                          maintainAspectRatio: false,
+                          plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                              ...tooltipStyle,
+                              callbacks: {
+                                title: (items) => {
+                                  const idx = items[0]?.dataIndex ?? 0;
+                                  return avgMonthlyChartData.fullLabels[idx] || items[0]?.label || '';
+                                },
+                                label: (ctx) =>
+                                  isTon
+                                    ? ` ${(ctx.parsed.y || 0).toFixed(3)} Ton / bulan`
+                                    : ` ${(ctx.parsed.y || 0).toLocaleString('id-ID')} Pcs / bulan`,
+                              },
+                            },
+                          },
+                          scales: {
+                            x: {
+                              grid: { display: false },
+                              ticks: {
+                                color: '#64748b',
+                                font: { family: 'ui-sans-serif, system-ui, sans-serif', size: 10, weight: 'bold' },
+                              },
+                            },
+                            y: {
+                              beginAtZero: true,
+                              grid: { color: '#f1f5f9' },
+                              ticks: {
+                                color: '#94a3b8',
+                                font: { family: 'ui-monospace, monospace', size: 10 },
+                                callback: (v) =>
+                                  isTon ? `${v}` : Number(v).toLocaleString('id-ID'),
+                              },
+                            },
+                          },
+                        }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-5 gap-y-2 pt-3 border-t border-[#efece6] mt-2 shrink-0">
+                      {summaryItems.map((item) => (
+                        <div
+                          key={item.label}
+                          title={item.title}
+                          className={cn(
+                            'flex items-center justify-between gap-2 text-xs',
+                            item.span2 && 'col-span-2 pt-1.5 border-t border-[#efece6]'
+                          )}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={cn('h-2 w-2 rounded-full shrink-0', item.dot)} />
+                            <span className="font-medium text-[#59575c] truncate">{item.label}</span>
+                          </div>
+                          <span className="font-tabular font-extrabold text-[#1a4034] whitespace-nowrap shrink-0">
+                            {item.value}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
