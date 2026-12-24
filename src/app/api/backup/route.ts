@@ -17,6 +17,7 @@ import {
 } from '@/lib/supabaseNormalized';
 import { extractMonthFromDateStr } from '@/lib/monthlyBackupExport';
 import { invalidateStoHistoryCache } from '@/lib/stoHistoryServerCache';
+import { invalidateNcProgressSummaryCache } from '@/lib/ncProgressSummary';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -659,6 +660,7 @@ export async function DELETE(request: Request) {
 
       if (deletedKeys.length > 0) {
         await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null, deletedKeys);
+        invalidateNcProgressSummaryCache();
       }
     }
 
@@ -1073,6 +1075,7 @@ export async function POST(request: Request) {
           items,
           chunkIndex === 0
         );
+        invalidateNcProgressSummaryCache();
       }
 
       return NextResponse.json({

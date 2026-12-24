@@ -25,6 +25,13 @@ import {
   extractNCRAndRemark
 } from '@/lib/parseNCProgress';
 import { exportNCProgressToExcel } from '@/lib/exportNCProgressExcel';
+import {
+  NCProgressSummaryResponse,
+  buildNCProgressBuckets,
+  dateToSortNum,
+  isCleanNCTransaction,
+  isGradeETransaction,
+} from '@/lib/ncProgressSummary';
 import { readExcelFile, getPipeType } from '@/lib/parser';
 import { formatTon, formatQty, formatPercent, cn } from '@/lib/utils';
 import {
@@ -108,30 +115,6 @@ function formatMonthKeyLabel(ym: string): string {
   return idx >= 0 && idx < 12 ? `${SHORT_MONTHS_ID[idx]} ${y}` : ym;
 }
 
-function dateToSortNum(ddmmyyyy: string): number {
-  const m = ddmmyyyy.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  return m ? Number(`${m[3]}${m[2]}${m[1]}`) : 0;
-}
-
-function isNCMutationType(type: NCProgressTransaction['transactionType']): boolean {
-  return (
-    type === 'IN_NC' ||
-    type === 'OUT_REPAIR' ||
-    type === 'OUT_REPAIR_RETURN' ||
-    type === 'IN_OK_PRIME'
-  );
-}
-
-function isGradeETransaction(tx: NCProgressTransaction): boolean {
-  const b = (tx.batch || '').trim().toUpperCase();
-  return (
-    b.endsWith('E') ||
-    (!b.endsWith('C') &&
-      ((tx.text || '').toUpperCase().includes('GRADE E') ||
-        (tx.materialDescription || '').toUpperCase().includes('GRADE E')))
-  );
-}
-
 interface GroupedNCItem {
   id: string;
   groupKey: string;
@@ -199,6 +182,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [avgUnitMode, setAvgUnitMode] = useState<'ton' | 'qty'>('ton');
   const [selectedDonutDate, setSelectedDonutDate] = useState<string>('');
+  const [crossSnapshotSummary, setCrossSnapshotSummary] = useState<NCProgressSummaryResponse | null>(null);
 
   // Customizable Cards & Layout state
   const [cards, setCards] = useState<CardState[]>(DEFAULT_CARDS);
@@ -246,6 +230,23 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     });
   };
 
+  const fetchCrossSnapshotSummary = React.useCallback(async (fresh = false) => {
+    try {
+      const url = fresh ? '/api/nc-progress-summary?fresh=1' : '/api/nc-progress-summary';
+      const res = await fetch(url, { cache: 'no-store' });
+      const json = await res.json();
+      if (json?.success && json?.data && Array.isArray(json.data.buckets)) {
+        setCrossSnapshotSummary(json.data);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch cross-snapshot NC Progress summary:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchCrossSnapshotSummary(false);
+  }, [fetchCrossSnapshotSummary]);
+
   // Sync external props data
   useEffect(() => {
     if (data) {
@@ -261,6 +262,9 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     try {
       localStorage.setItem('spindo_nc_progress_data', JSON.stringify(newList));
     } catch {}
+    setTimeout(() => {
+      fetchCrossSnapshotSummary(true);
+    }, 600);
   };
 
   // Filter transaksi Progres NC:
@@ -269,40 +273,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
   // 3. Abaikan transaksi 'OTHER'
   const cleanTransactions = useMemo(() => {
     return transactions
-      .filter((t) => {
-        const m = String(t.movementType || '').trim();
-        const wc = String(t.workCenter || '').trim().toUpperCase();
-        const isRepWC = wc.startsWith('REP');
-
-        // MVT 261, 262, 101, 551, 553, 555: Wajib work center REP*
-        if (
-          m === '261' || m.startsWith('261') ||
-          m === '262' || m.startsWith('262') ||
-          m === '101' || m.startsWith('101') ||
-          m === '551' || m.startsWith('551') ||
-          m === '553' || m.startsWith('553') ||
-          m === '555' || m.startsWith('555') ||
-          t.transactionType === 'OUT_REPAIR' ||
-          t.transactionType === 'OUT_REPAIR_RETURN' ||
-          t.transactionType === 'IN_OK_PRIME' ||
-          t.transactionType === 'REJECT_REPAIR'
-        ) {
-          if (!isRepWC) return false;
-        }
-
-        // Abaikan transaksi yang bukan alur NC/Repair
-        if (t.transactionType === 'OTHER') {
-          return false;
-        }
-
-        // Filter khusus IN NC (MVT 309): Hanya ambil batch NC yang berakhiran 'C' atau 'E'
-        if (t.transactionType === 'IN_NC' || m === '309' || m.startsWith('309')) {
-          const b = (t.batch || '').trim().toUpperCase();
-          return b.endsWith('C') || b.endsWith('E');
-        }
-
-        return true;
-      })
+      .filter((t) => isCleanNCTransaction(t))
       .map((t) => {
         let ncrNumber = t.ncrNumber;
         let problemRemark = t.problemRemark;
@@ -875,20 +846,28 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     }, 100);
   };
 
+  // Sumber agregat lintas seluruh snapshot (fallback ke snapshot aktif bila belum termuat)
+  const localBuckets = useMemo(() => buildNCProgressBuckets(transactions).buckets, [transactions]);
+  const summaryBuckets = useMemo(() => {
+    const base =
+      crossSnapshotSummary && crossSnapshotSummary.buckets.length > 0
+        ? crossSnapshotSummary.buckets
+        : localBuckets;
+    return base.filter((b) => {
+      if (selectedPipeType !== 'ALL' && b.pipeType !== selectedPipeType) return false;
+      if (selectedGudang !== 'ALL' && b.gudang !== selectedGudang) return false;
+      return true;
+    });
+  }, [crossSnapshotSummary, localBuckets, selectedPipeType, selectedGudang]);
+
   // Daftar tanggal posting unik untuk filter diagram donat (terbaru di atas)
   const availableDonutDates = useMemo(() => {
     const dateSet = new Set<string>();
-    pipeFilteredTransactions.forEach((tx) => {
-      if (!isNCMutationType(tx.transactionType)) return;
-      if (selectedGudang !== 'ALL') {
-        const g = normalizeGudang(tx.storageLocation);
-        if (g !== selectedGudang && tx.storageLocation !== selectedGudang) return;
-      }
-      const d = formatExcelDate(tx.postingDate || tx.entryDate);
-      if (d && d !== '-') dateSet.add(d);
+    summaryBuckets.forEach((b) => {
+      if (b.date) dateSet.add(b.date);
     });
     return Array.from(dateSet).sort((a, b) => dateToSortNum(b) - dateToSortNum(a));
-  }, [pipeFilteredTransactions, selectedGudang]);
+  }, [summaryBuckets]);
 
   const effectiveDonutDate = useMemo(() => {
     if (selectedDonutDate === 'ALL') return 'ALL';
@@ -898,51 +877,33 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
     return availableDonutDates[0] || 'ALL';
   }, [selectedDonutDate, availableDonutDates]);
 
-  // Chart Data: Mutasi NC per Tanggal (Default: Tanggal Terbaru)
+  // Chart Data: Mutasi NC per Tanggal lintas seluruh snapshot (Default: Tanggal Terbaru)
   const donutChartData = useMemo(() => {
     let totalNCInGradeCTon = 0;
     let totalNCInGradeETon = 0;
-    let totalOutRepTon = 0;
+    let netOutRepTon = 0;
     let totalInPrimeTon = 0;
 
     let totalNCInGradeCQty = 0;
     let totalNCInGradeEQty = 0;
-    let totalOutRepQty = 0;
+    let netOutRepQty = 0;
     let totalInPrimeQty = 0;
 
-    pipeFilteredTransactions.forEach((tx) => {
-      if (selectedGudang !== 'ALL') {
-        const g = normalizeGudang(tx.storageLocation);
-        if (g !== selectedGudang && tx.storageLocation !== selectedGudang) return;
-      }
-      if (effectiveDonutDate !== 'ALL') {
-        const txDate = formatExcelDate(tx.postingDate || tx.entryDate);
-        if (txDate !== effectiveDonutDate) return;
-      }
-      const ton = (tx.quantity || tx.kgGI || tx.kgGR || 0) / 1000;
-      const qty = tx.qtyInUnOfEntry || 0;
-      if (tx.transactionType === 'IN_NC') {
-        if (isGradeETransaction(tx)) {
-          totalNCInGradeETon += ton;
-          totalNCInGradeEQty += qty;
-        } else {
-          totalNCInGradeCTon += ton;
-          totalNCInGradeCQty += qty;
-        }
-      }
-      else if (tx.transactionType === 'OUT_REPAIR') {
-        totalOutRepTon += ton;
-        totalOutRepQty += qty;
-      }
-      else if (tx.transactionType === 'OUT_REPAIR_RETURN') {
-        totalOutRepTon = Math.max(0, totalOutRepTon - ton);
-        totalOutRepQty = Math.max(0, totalOutRepQty - qty);
-      }
-      else if (tx.transactionType === 'IN_OK_PRIME') {
-        totalInPrimeTon += ton;
-        totalInPrimeQty += qty;
-      }
+    summaryBuckets.forEach((b) => {
+      if (effectiveDonutDate !== 'ALL' && b.date !== effectiveDonutDate) return;
+      totalNCInGradeCTon += b.ncInCTon;
+      totalNCInGradeETon += b.ncInETon;
+      netOutRepTon += b.outRepTon;
+      totalInPrimeTon += b.inPrimeTon;
+
+      totalNCInGradeCQty += b.ncInCQty;
+      totalNCInGradeEQty += b.ncInEQty;
+      netOutRepQty += b.outRepQty;
+      totalInPrimeQty += b.inPrimeQty;
     });
+
+    const totalOutRepTon = Math.max(0, netOutRepTon);
+    const totalOutRepQty = Math.max(0, netOutRepQty);
 
     const totalRejectTon = Math.max(0, totalOutRepTon - totalInPrimeTon);
     const totalTon = totalNCInGradeCTon + totalNCInGradeETon + totalOutRepTon + totalInPrimeTon + totalRejectTon;
@@ -1035,56 +996,36 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
       chartDataTon,
       chartDataQty
     };
-  }, [pipeFilteredTransactions, selectedGudang, effectiveDonutDate]);
+  }, [summaryBuckets, effectiveDonutDate]);
 
-  // Chart Data: Rata-rata Mutasi NC & Repair per Bulan
+  // Chart Data: Rata-rata Mutasi NC & Repair per Bulan lintas seluruh snapshot
   const avgMonthlyChartData = useMemo(() => {
     const monthSet = new Set<string>();
     let totalCTon = 0;
     let totalETon = 0;
-    let totalOutRepTon = 0;
+    let netOutRepTon = 0;
     let totalInPrimeTon = 0;
 
     let totalCQty = 0;
     let totalEQty = 0;
-    let totalOutRepQty = 0;
+    let netOutRepQty = 0;
     let totalInPrimeQty = 0;
 
-    pipeFilteredTransactions.forEach((tx) => {
-      if (!isNCMutationType(tx.transactionType)) {
-        return;
-      }
-      if (selectedGudang !== 'ALL') {
-        const g = normalizeGudang(tx.storageLocation);
-        if (g !== selectedGudang && tx.storageLocation !== selectedGudang) return;
-      }
-      const dayKey = formatExcelDate(tx.postingDate || tx.entryDate);
-      const m = dayKey.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-      if (m) {
-        monthSet.add(`${m[3]}-${m[2]}`);
-      }
-      const ton = (tx.quantity || tx.kgGI || tx.kgGR || 0) / 1000;
-      const qty = tx.qtyInUnOfEntry || 0;
-      if (tx.transactionType === 'IN_NC') {
-        if (isGradeETransaction(tx)) {
-          totalETon += ton;
-          totalEQty += qty;
-        } else {
-          totalCTon += ton;
-          totalCQty += qty;
-        }
-      } else if (tx.transactionType === 'OUT_REPAIR') {
-        totalOutRepTon += ton;
-        totalOutRepQty += qty;
-      } else if (tx.transactionType === 'OUT_REPAIR_RETURN') {
-        totalOutRepTon = Math.max(0, totalOutRepTon - ton);
-        totalOutRepQty = Math.max(0, totalOutRepQty - qty);
-      } else if (tx.transactionType === 'IN_OK_PRIME') {
-        totalInPrimeTon += ton;
-        totalInPrimeQty += qty;
-      }
+    summaryBuckets.forEach((b) => {
+      if (b.month) monthSet.add(b.month);
+      totalCTon += b.ncInCTon;
+      totalETon += b.ncInETon;
+      netOutRepTon += b.outRepTon;
+      totalInPrimeTon += b.inPrimeTon;
+
+      totalCQty += b.ncInCQty;
+      totalEQty += b.ncInEQty;
+      netOutRepQty += b.outRepQty;
+      totalInPrimeQty += b.inPrimeQty;
     });
 
+    const totalOutRepTon = Math.max(0, netOutRepTon);
+    const totalOutRepQty = Math.max(0, netOutRepQty);
     const totalRejectTon = Math.max(0, totalOutRepTon - totalInPrimeTon);
     const totalRejectQty = Math.max(0, totalOutRepQty - totalInPrimeQty);
 
@@ -1170,7 +1111,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
         ],
       },
     };
-  }, [pipeFilteredTransactions, selectedGudang]);
+  }, [summaryBuckets]);
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">

@@ -16,6 +16,7 @@ import {
   invalidateStoHistoryCache,
   upsertStoHistoryCacheEntry,
 } from '../../../lib/stoHistoryServerCache';
+import { invalidateNcProgressSummaryCache } from '../../../lib/ncProgressSummary';
 import { STOScope } from '@/types/warehouse';
 import { calculateAuditSLocPeriodSummary } from '../../../lib/parseAuditSLoc';
 import { sanitizeMaterialCodeItems } from '../../../lib/materialCode';
@@ -1055,6 +1056,10 @@ export async function POST(request: Request) {
         supaOk = true;
       }
 
+      if (sqliteOk || supaOk) {
+        invalidateNcProgressSummaryCache();
+      }
+
       if (!sqliteOk && !supaOk && isSupabaseConfigured) {
         return NextResponse.json(
           { success: false, error: 'Gagal menyimpan data Progres NC & Repair ke database.' },
@@ -1619,6 +1624,9 @@ export async function POST(request: Request) {
           stoData: uploadHasSTO ? finalStoData : undefined,
           customerBreakdown: writePipe ? finalCustBreakdown : undefined,
         });
+        if (uploadHasProgressNC) {
+          invalidateNcProgressSummaryCache();
+        }
 
         // 3b. Simpan parsial ke legacy warehouse_snapshots (hanya kolom yang berubah agar tidak menimpa / menulis ulang payload besar)
         const legacyPayload: any = {
@@ -1834,6 +1842,7 @@ export async function DELETE(request: Request) {
       }
 
       await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null, keys);
+      invalidateNcProgressSummaryCache();
 
       return NextResponse.json({
         success: true,
@@ -1888,6 +1897,7 @@ export async function DELETE(request: Request) {
     }
 
     await invalidateStoHistoryCache(db, isSupabaseConfigured ? supabase : null);
+    invalidateNcProgressSummaryCache();
 
     return NextResponse.json({ success: true, message: 'Semua snapshot data berhasil di-reset.' });
   } catch (error: unknown) {
