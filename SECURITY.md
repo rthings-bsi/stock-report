@@ -53,7 +53,7 @@ Dokumen ini mencatat status implementasi hardening dan kontrol keamanan aplikasi
 - **Hardening Integrasi Supabase:**
   - Supabase hanya diakses dari sisi server memakai `SUPABASE_SERVICE_ROLE_KEY`. Anon/publishable key tidak digunakan untuk mutasi data.
   - String hardcoded URL Supabase pada `src/lib/supabase.ts` telah dihapus; konfigurasi sepenuhnya mengandalkan environment variable server.
-  - Penguncian Row Level Security (RLS) pada skema tabel Supabase melalui skrip `supabase_security_lockdown.sql`.
+  - Penguncian Row Level Security (RLS) pada skema tabel Supabase melalui skrip `supabase/supabase_security_lockdown.sql`.
 
 ---
 

@@ -73,7 +73,7 @@ function isMissingColumnError(err: unknown, column: string): boolean {
 }
 
 // Kolom qty (nc_items.qty, nc_warehouse.qty/qty_lt/qty_st) baru ada setelah
-// supabase_migration_nc_qty.sql dijalankan. Jika database belum dimigrasi,
+// supabase/supabase_migration_nc_qty.sql dijalankan. Jika database belum dimigrasi,
 // insert diulang tanpa kolom tersebut supaya upload stock tidak gagal.
 async function chunkInsertWithOptionalColumns(
   supabase: SupabaseClient,
@@ -87,7 +87,7 @@ async function chunkInsertWithOptionalColumns(
     if (optionalColumns.length === 0 || !isMissingColumnError(err, optionalColumns[0])) throw err;
     console.warn(
       `[Supabase Normalized] Kolom ${optionalColumns.join(', ')} belum ada di tabel ${table}; ` +
-        'insert diulang tanpa kolom tersebut. Jalankan supabase_migration_nc_qty.sql.'
+        'insert diulang tanpa kolom tersebut. Jalankan supabase/supabase_migration_nc_qty.sql.'
     );
     const strippedRows = rows.map((row) => {
       const clone = { ...row };

@@ -300,7 +300,7 @@ export async function GET(request: Request) {
     const allOk = Boolean(diag.tables.productivity_data?.exists && diag.tables.warehouse_snapshots?.exists);
     diag.summary = allOk
       ? 'Database Supabase SIAP. Tabel productivity_data dan warehouse_snapshots terdeteksi.'
-      : 'Tabel Supabase BELUM LENGKAP. Silakan jalankan script supabase_master_migration.sql di Supabase SQL Editor.';
+      : 'Tabel Supabase BELUM LENGKAP. Silakan jalankan script supabase/supabase_master_migration.sql di Supabase SQL Editor.';
 
     return NextResponse.json({ success: allOk, diagnostic: diag });
   }
