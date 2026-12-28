@@ -12,6 +12,8 @@ import { BarChart3, TrendingUp, Table2, Users, PieChart, ArrowUpDown, ArrowUp, A
 import { CustomizableCard, CardWidth } from './CustomizableCard';
 import { MenuBanner, BANNER_PRIMARY_BTN } from './MenuBanner';
 import { tooltipStyle } from '@/lib/chartTheme';
+import { useUITheme } from './UIThemeContext';
+import { VeloHubSpatialHero } from './VeloHubSpatialHero';
 
 ChartJS.register(...registerables);
 
@@ -28,6 +30,11 @@ interface PipeCapacityViewProps {
   customerBreakdown?: Record<string, CustomerBreakdownItem[]>;
   isCustomizing?: boolean;
   onNavigateToWeekly?: (subTabId?: string) => void;
+  slowMovingTon?: number;
+  slowMovingPct?: number;
+  totalNCTon?: number;
+  totalCoilStripTon?: number;
+  onNavigateTab?: (tab: string) => void;
 }
 
 interface CardState {
@@ -48,7 +55,13 @@ export const PipeCapacityView: React.FC<PipeCapacityViewProps> = ({
   customerBreakdown = {},
   isCustomizing = false,
   onNavigateToWeekly,
+  slowMovingTon = 0,
+  slowMovingPct = 0,
+  totalNCTon = 0,
+  totalCoilStripTon = 0,
+  onNavigateTab,
 }) => {
+  const { isVeloHub } = useUITheme();
   const [activeGudangFilter, setActiveGudangFilter] = useState<string>('ALL');
   const [custSortKey, setCustSortKey] = useState<'customer' | 'qty' | 'tonase'>('tonase');
   const [custSortOrder, setCustSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -165,8 +178,8 @@ export const PipeCapacityView: React.FC<PipeCapacityViewProps> = ({
         type: 'bar' as const,
         label: 'Kapasitas (Ton)',
         data: data.map((d) => d.kapasitas),
-        backgroundColor: '#e6e2db',
-        hoverBackgroundColor: '#d5cfc5',
+        backgroundColor: isVeloHub ? '#dce2f0' : '#e6e2db',
+        hoverBackgroundColor: isVeloHub ? '#c5cee2' : '#d5cfc5',
         borderRadius: { topLeft: 8, topRight: 8, bottomLeft: 0, bottomRight: 0 },
         borderSkipped: false,
         yAxisID: 'y',
@@ -177,14 +190,14 @@ export const PipeCapacityView: React.FC<PipeCapacityViewProps> = ({
         label: 'Stock Aktual (Ton)',
         data: data.map((d) => d.stock),
         backgroundColor: data.map((d) => {
-          if (d.persenTerisi > 90) return '#dc2626';
-          if (d.persenTerisi > 80) return '#d97706';
-          return '#006041';
+          if (d.persenTerisi > 90) return isVeloHub ? '#ef4444' : '#dc2626';
+          if (d.persenTerisi > 80) return isVeloHub ? '#ff6b2c' : '#d97706';
+          return isVeloHub ? '#6c63ff' : '#006041';
         }),
         hoverBackgroundColor: data.map((d) => {
-          if (d.persenTerisi > 90) return '#b91c1c';
-          if (d.persenTerisi > 80) return '#b45309';
-          return '#1a4034';
+          if (d.persenTerisi > 90) return '#dc2626';
+          if (d.persenTerisi > 80) return isVeloHub ? '#ea580c' : '#b45309';
+          return isVeloHub ? '#5b52f6' : '#1a4034';
         }),
         borderRadius: { topLeft: 8, topRight: 8, bottomLeft: 0, bottomRight: 0 },
         borderSkipped: false,
@@ -258,15 +271,31 @@ export const PipeCapacityView: React.FC<PipeCapacityViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <MenuBanner
-        title="Stock Warehouse vs Kapasitas (Pipa)"
-        icon={Warehouse}
-        watermark="kapasitas"
-      />
+      {isVeloHub ? (
+        <VeloHubSpatialHero
+          data={data}
+          slowMovingTon={slowMovingTon}
+          slowMovingPct={slowMovingPct}
+          totalNCTon={totalNCTon}
+          totalCoilStripTon={totalCoilStripTon}
+          onSelectGudang={(g) => setActiveGudangFilter(g)}
+          onNavigateTab={onNavigateTab}
+        />
+      ) : (
+        <MenuBanner
+          title="Stock Warehouse vs Kapasitas (Pipa)"
+          icon={Warehouse}
+          watermark="kapasitas"
+        />
+      )}
 
       {/* CUSTOMIZABLE CARDS GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {cards.map((card, index) => {
+          if (isVeloHub && (card.id === 'combo-chart' || card.id === 'top5-utilization')) {
+            return null;
+          }
+
           if (card.id === 'combo-chart') {
             return (
               <CustomizableCard
@@ -482,7 +511,7 @@ export const PipeCapacityView: React.FC<PipeCapacityViewProps> = ({
                 }
               >
                 {(expanded) => (
-                  <div className={cn("overflow-x-auto rounded-xl border border-slate-200/80 shadow-xs bg-white", expanded && "flex-1 overflow-auto max-h-none")}>
+                  <div id="spindo-capacity-table" className={cn("overflow-x-auto rounded-xl border border-slate-200/80 shadow-xs bg-white", expanded && "flex-1 overflow-auto max-h-none")}>
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200/80 bg-slate-50/80 backdrop-blur-sm text-slate-500 font-semibold text-[11px] uppercase tracking-wider select-none">

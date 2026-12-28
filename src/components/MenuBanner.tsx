@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { LucideIcon, ChevronDown, Check, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useUITheme } from './UIThemeContext';
 
 interface MenuBannerProps {
   title: string;
@@ -100,6 +101,7 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
   align,
   className,
 }) => {
+  const { isVeloHub } = useUITheme();
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -129,8 +131,8 @@ export const BannerSelect: React.FC<BannerSelectProps> = ({
   const isEffectiveDisabled = disabled || options.length === 0;
   const selectedOption = options.find((opt) => opt.value === value) ?? options[0];
   const displayLabel = selectedOption?.label ?? placeholder;
-  const isSurface = variant === 'surface';
-  const dropdownAlign = align ?? (isSurface ? 'left' : 'right');
+  const isSurface = variant === 'surface' || isVeloHub;
+  const dropdownAlign = align ?? (variant === 'surface' ? 'left' : 'right');
   const isFiltered = value !== 'ALL';
   const showSurfaceActiveTint = highlightSelected !== false && isFiltered;
 
@@ -254,9 +256,35 @@ export const MenuBanner: React.FC<MenuBannerProps> = ({
   filterBarClassName,
   className,
 }) => {
+  const { isVeloHub } = useUITheme();
   const hasFilterBar = Boolean(filterBar);
 
-  const bannerHeader = (
+  const bannerHeader = isVeloHub ? (
+    <div
+      className={cn(
+        'relative text-[#121726] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3',
+        hasFilterBar
+          ? 'z-20 px-5 py-3.5 sm:px-6 sm:py-4 rounded-t-[20px] bg-white/55 border-b border-white/80'
+          : 'z-30 px-5 py-4 sm:px-6 sm:py-4 rounded-[20px] velohub-glass',
+        !hasFilterBar && className
+      )}
+    >
+      <div className="relative z-10 flex items-center gap-3.5 min-w-0">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#7B74FF] via-[#6C63FF] to-[#5B52F6] text-white shadow-[0_8px_20px_-6px_rgba(108,99,255,0.58)]">
+          <Icon className="h-4.5 w-4.5" strokeWidth={2.2} />
+        </div>
+        <h1 className="text-base sm:text-lg font-extrabold text-[#121726] font-sans tracking-[-0.02em] truncate">
+          {title}
+        </h1>
+      </div>
+
+      {children && (
+        <div className="ecogrid-banner-actions relative z-10 flex items-center gap-2 shrink-0 flex-wrap">
+          {children}
+        </div>
+      )}
+    </div>
+  ) : (
     <div
       className={cn(
         'relative bg-gradient-to-r from-[#1a4034] via-[#006041] to-[#1e4a3c] text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3',
@@ -307,14 +335,18 @@ export const MenuBanner: React.FC<MenuBannerProps> = ({
   return (
     <div
       className={cn(
-        'relative z-30 rounded-2xl shadow-[0_0_0_1px_#e6e2db,0_10px_28px_-14px_rgba(26,64,52,0.22)]',
+        'relative z-30',
+        isVeloHub
+          ? 'rounded-[20px] velohub-glass'
+          : 'rounded-2xl shadow-[0_0_0_1px_#e6e2db,0_10px_28px_-14px_rgba(26,64,52,0.22)]',
         className
       )}
     >
       {bannerHeader}
       <div
         className={cn(
-          'relative z-10 bg-white px-5 py-2.5 sm:px-6 rounded-b-2xl flex flex-wrap items-center justify-between gap-2.5',
+          'relative z-10 px-5 py-2.5 sm:px-6 flex flex-wrap items-center justify-between gap-2.5',
+          isVeloHub ? 'bg-white/45 rounded-b-[20px]' : 'bg-white rounded-b-2xl',
           filterBarClassName
         )}
       >

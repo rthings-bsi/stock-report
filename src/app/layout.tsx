@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import { UIThemeProvider } from "@/components/UIThemeContext";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -45,7 +46,12 @@ export default function RootLayout({
         className="min-h-screen bg-[#f4f2ef] text-[#222126] antialiased font-sans"
         suppressHydrationWarning
       >
-        {children}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem('spindo_ui_theme');if(t==='ecogrid')t='velohub';if(t==='velohub'||t==='fore'){document.documentElement.setAttribute('data-ui-theme',t);}}catch(e){}`,
+          }}
+        />
+        <UIThemeProvider>{children}</UIThemeProvider>
       </body>
     </html>
   );

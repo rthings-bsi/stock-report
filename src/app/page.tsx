@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
 import { HeaderExportProvider } from '@/components/HeaderExportContext';
+import { useUITheme } from '@/components/UIThemeContext';
 import { LoginPage } from '@/components/LoginPage';
 import {
   UserSession,
@@ -280,6 +281,8 @@ function applyCoilCapacityConfig(
 }
 
 export default function Home() {
+  const { isVeloHub } = useUITheme();
+
   // Master Capacity Configuration State
   const [capacityConfig, setCapacityConfig] = useState<WarehouseCapacityConfig>({
     pipeCapacities: DEFAULT_PIPE_CAPACITIES,
@@ -1731,9 +1734,62 @@ export default function Home() {
     return <LoginPage onLogin={handleLogin} />;
   }
 
+  const getSidebarItemClass = (isActive: boolean) =>
+    cn(
+      'w-full flex items-center justify-between px-3.5 py-2.5 text-[13px] transition-all text-left cursor-pointer group',
+      isVeloHub
+        ? cn(
+            'rounded-xl',
+            isActive
+              ? 'bg-gradient-to-r from-[#7B74FF] to-[#5B52F6] text-white shadow-[0_8px_20px_-6px_rgba(108,99,255,0.6)] font-bold'
+              : 'bg-white/45 text-[#49536d] hover:bg-white/95 hover:text-[#121726] border border-transparent hover:border-white font-semibold'
+          )
+        : cn(
+            'rounded-full',
+            isActive
+              ? 'bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold'
+              : 'text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold'
+          )
+    );
+
+  const getSidebarIconClass = (isActive: boolean) =>
+    cn(
+      'h-4 w-4 shrink-0 transition-colors',
+      isVeloHub
+        ? isActive
+          ? 'text-white'
+          : 'text-[#646f8a] group-hover:text-[#6c63ff]'
+        : isActive
+        ? 'text-[#d0d784]'
+        : 'text-[#8c8882] group-hover:text-[#006041]'
+    );
+
+  const getCompactRailBtnClass = (isActive: boolean) =>
+    cn(
+      'h-10 w-10 flex items-center justify-center transition-all cursor-pointer',
+      isVeloHub
+        ? cn(
+            'rounded-xl',
+            isActive
+              ? 'bg-gradient-to-br from-[#7B74FF] to-[#5B52F6] text-white shadow-[0_8px_18px_-5px_rgba(108,99,255,0.62)] font-bold'
+              : 'bg-white/85 text-[#49536d] border border-white/95 shadow-[0_3px_10px_-4px_rgba(38,48,88,0.12)] hover:bg-white hover:text-[#6c63ff]'
+          )
+        : cn(
+            'h-9 w-9 rounded-full',
+            isActive
+              ? 'bg-[#006041] text-[#d0d784] shadow-sm font-bold'
+              : 'text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]'
+          )
+    );
+
   return (
     <HeaderExportProvider>
-    <div className="min-h-screen text-[#222126] bg-[#f4f2ef] flex flex-col font-sans selection:bg-[#006041] selection:text-white">
+    <div className={cn(
+      'min-h-screen flex flex-col font-sans',
+      isVeloHub
+        ? 'text-[#121726] bg-transparent selection:bg-[#6c63ff] selection:text-white'
+        : 'text-[#222126] bg-[#f4f2ef] selection:bg-[#006041] selection:text-white'
+    )}>
       {/* Navbar Component */}
       <Navbar
         lastUpdated={lastUpdated}
@@ -1764,10 +1820,13 @@ export default function Home() {
             className="fixed inset-0 bg-[#18191f]/45 backdrop-blur-xs transition-opacity animate-in fade-in duration-150"
             onClick={() => setIsMobileSidebarOpen(false)}
           />
-          <div className="relative flex w-full max-w-xs flex-1 flex-col bg-[#faf8f5] p-4 shadow-2xl overflow-y-auto space-y-4 animate-in slide-in-from-left duration-200 border-r border-[#e6e2db]">
-            <div className="flex items-center justify-between border-b border-[#e6e2db] pb-3.5">
+          <div className={cn(
+            "relative flex w-full max-w-xs flex-1 flex-col p-4 shadow-2xl overflow-y-auto space-y-4 animate-in slide-in-from-left duration-200 border-r",
+            isVeloHub ? "bg-[#f8fafc] border-[#e8eef7]" : "bg-[#faf8f5] border-[#e6e2db]"
+          )}>
+            <div className={cn("flex items-center justify-between border-b pb-3.5", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 items-center justify-center rounded-xl bg-white px-2 py-1 border border-[#e6e2db] shrink-0">
+                <div className={cn("flex h-9 items-center justify-center rounded-xl bg-white px-2 py-1 border shrink-0", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/spindo-logo.png"
@@ -1775,12 +1834,17 @@ export default function Home() {
                     className="h-6 w-auto object-contain"
                   />
                 </div>
-                <span className="text-xs font-extrabold tracking-[0.12em] text-[#006041] uppercase">Menu Sistem</span>
+                <span className={cn("text-xs font-extrabold tracking-[0.12em] uppercase", isVeloHub ? "text-[#0f172a]" : "text-[#006041]")}>Menu Sistem</span>
               </div>
               <button
                 type="button"
                 onClick={() => setIsMobileSidebarOpen(false)}
-                className="h-8 w-8 rounded-full flex items-center justify-center text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee] transition-colors cursor-pointer"
+                className={cn(
+                  "h-8 w-8 rounded-full flex items-center justify-center transition-colors cursor-pointer",
+                  isVeloHub
+                    ? "text-slate-500 hover:text-[#6c63ff] hover:bg-[#efeeff]"
+                    : "text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee]"
+                )}
                 title="Tutup Menu"
               >
                 <X className="h-4 w-4" />
@@ -1790,7 +1854,7 @@ export default function Home() {
             {/* Section 1: Monitoring Gudang (Mobile) */}
             {dashboardMenuItems.length > 0 && (
               <div className="space-y-1.5">
-                <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
+                <div className={cn("px-3 text-[10px] font-bold uppercase tracking-[0.16em]", isVeloHub ? "text-slate-400" : "text-[#7f8a45]")}>
                   Monitoring Gudang
                 </div>
                 <nav className="space-y-1">
@@ -1804,15 +1868,10 @@ export default function Home() {
                           handleSelectTab(item.id);
                           setIsMobileSidebarOpen(false);
                         }}
-                        className={cn(
-                          "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer",
-                          isActive
-                            ? "bg-[#006041] text-white shadow-[0_6px_16px_-6px_rgba(0,96,65,0.5)] font-bold"
-                            : "text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                        )}
+                        className={getSidebarItemClass(isActive)}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-[#d0d784]" : "text-[#787470]")} strokeWidth={isActive ? 2.2 : 1.9} />
+                          <Icon className={getSidebarIconClass(isActive)} strokeWidth={isActive ? 2.2 : 1.9} />
                           <span className="truncate leading-normal">{item.label}</span>
                         </div>
                       </button>
@@ -1824,8 +1883,8 @@ export default function Home() {
 
             {/* Section 2: Operasional & Input Data (Mobile) */}
             {operationalMenuItems.length > 0 && (
-              <div className="pt-3 border-t border-[#e6e2db] space-y-1.5">
-                <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
+              <div className={cn("pt-3 border-t space-y-1.5", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
+                <div className={cn("px-3 text-[10px] font-bold uppercase tracking-[0.16em]", isVeloHub ? "text-slate-400" : "text-[#7f8a45]")}>
                   Operasional
                 </div>
                 <nav className="space-y-1">
@@ -1839,15 +1898,10 @@ export default function Home() {
                           handleSelectTab(item.id);
                           setIsMobileSidebarOpen(false);
                         }}
-                        className={cn(
-                          "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer",
-                          isActive
-                            ? "bg-[#006041] text-white shadow-[0_6px_16px_-6px_rgba(0,96,65,0.5)] font-bold"
-                            : "text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                        )}
+                        className={getSidebarItemClass(isActive)}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-[#d0d784]" : "text-[#787470]")} strokeWidth={isActive ? 2.2 : 1.9} />
+                          <Icon className={getSidebarIconClass(isActive)} strokeWidth={isActive ? 2.2 : 1.9} />
                           <span className="truncate leading-normal">{item.label}</span>
                         </div>
                       </button>
@@ -1859,8 +1913,8 @@ export default function Home() {
 
             {/* Menu Kelola Data & Hak Akses: Mobile */}
             {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
-              <div className="pt-3 border-t border-[#e6e2db] space-y-1.5">
-                <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
+              <div className={cn("pt-3 border-t space-y-1.5", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
+                <div className={cn("px-3 text-[10px] font-bold uppercase tracking-[0.16em]", isVeloHub ? "text-slate-400" : "text-[#7f8a45]")}>
                   Pengaturan &amp; Data
                 </div>
                 <div className="space-y-1">
@@ -1871,10 +1925,10 @@ export default function Home() {
                         setIsUploadOpen(true);
                         setIsMobileSidebarOpen(false);
                       }}
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] font-semibold text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] transition-all cursor-pointer"
+                      className={getSidebarItemClass(false)}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <Upload className="h-4 w-4 text-[#006041] shrink-0" strokeWidth={2} />
+                        <Upload className={cn("h-4 w-4 shrink-0", isVeloHub ? "text-[#6c63ff]" : "text-[#006041]")} strokeWidth={2} />
                         <span className="truncate leading-normal">Upload Raw Data SAP</span>
                       </div>
                     </button>
@@ -1887,15 +1941,10 @@ export default function Home() {
                         handleSelectTab('capacity_settings');
                         setIsMobileSidebarOpen(false);
                       }}
-                      className={cn(
-                        "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all cursor-pointer",
-                        activeTab === 'capacity_settings'
-                          ? "bg-[#006041] text-white shadow-[0_6px_16px_-6px_rgba(0,96,65,0.5)] font-bold"
-                          : "text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                      )}
+                      className={getSidebarItemClass(activeTab === 'capacity_settings')}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <SlidersHorizontal className={cn("h-4 w-4 shrink-0", activeTab === 'capacity_settings' ? "text-[#d0d784]" : "text-[#787470]")} strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
+                        <SlidersHorizontal className={getSidebarIconClass(activeTab === 'capacity_settings')} strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
                         <span className="truncate leading-normal">Master Kapasitas</span>
                       </div>
                     </button>
@@ -1908,15 +1957,10 @@ export default function Home() {
                         handleSelectTab('users');
                         setIsMobileSidebarOpen(false);
                       }}
-                      className={cn(
-                        "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all cursor-pointer",
-                        activeTab === 'users'
-                          ? "bg-[#006041] text-white shadow-[0_6px_16px_-6px_rgba(0,96,65,0.5)] font-bold"
-                          : "text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                      )}
+                      className={getSidebarItemClass(activeTab === 'users')}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <Users className={cn("h-4 w-4 shrink-0", activeTab === 'users' ? "text-[#d0d784]" : "text-[#787470]")} strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
+                        <Users className={getSidebarIconClass(activeTab === 'users')} strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
                         <span className="truncate leading-normal">Kelola Pengguna</span>
                       </div>
                     </button>
@@ -1929,15 +1973,10 @@ export default function Home() {
                         handleSelectTab('backup_archive');
                         setIsMobileSidebarOpen(false);
                       }}
-                      className={cn(
-                        "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all cursor-pointer",
-                        activeTab === 'backup_archive'
-                          ? "bg-[#006041] text-white shadow-[0_6px_16px_-6px_rgba(0,96,65,0.5)] font-bold"
-                          : "text-[#3d3c42] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                      )}
+                      className={getSidebarItemClass(activeTab === 'backup_archive')}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <Database className={cn("h-4 w-4 shrink-0", activeTab === 'backup_archive' ? "text-[#d0d784]" : "text-[#787470]")} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
+                        <Database className={getSidebarIconClass(activeTab === 'backup_archive')} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
                         <span className="truncate leading-normal">Backup &amp; Arsip Data</span>
                       </div>
                     </button>
@@ -1947,15 +1986,25 @@ export default function Home() {
             )}
 
             {/* Mobile User Profile Footer */}
-            <div className="pt-3 border-t border-[#e6e2db] mt-auto">
-              <div className="p-2.5 rounded-2xl bg-white border border-[#e6e2db] flex items-center justify-between gap-2.5">
+            <div className={cn("pt-3 border-t mt-auto", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
+              <div className={cn(
+                "p-2.5 rounded-2xl flex items-center justify-between gap-2.5",
+                isVeloHub
+                  ? "bg-gradient-to-br from-[#6c63ff] via-[#5b52f6] to-[#818cf8] text-white shadow-[0_12px_24px_-10px_rgba(108,99,255,0.55)]"
+                  : "bg-white border border-[#e6e2db]"
+              )}>
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="h-8 w-8 rounded-full bg-[#006041] text-white flex items-center justify-center font-extrabold text-xs shrink-0">
+                  <div className={cn(
+                    "h-8 w-8 rounded-full flex items-center justify-center font-extrabold text-xs shrink-0",
+                    isVeloHub
+                      ? "bg-white/20 text-white border border-white/30"
+                      : "bg-[#006041] text-white"
+                  )}>
                     {currentUser.name.charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-bold text-[#1a4034] text-xs truncate leading-snug">{currentUser.name}</div>
-                    <div className="text-[11px] text-[#787470] truncate leading-snug">
+                    <div className={cn("font-bold text-xs truncate leading-snug", isVeloHub ? "text-white" : "text-[#1a4034]")}>{currentUser.name}</div>
+                    <div className={cn("text-[11px] truncate leading-snug", isVeloHub ? "text-white/80" : "text-[#787470]")}>
                       {currentUser.role === 'admin' ? 'Administrator' : 'Staff Operasional'}
                     </div>
                   </div>
@@ -1963,7 +2012,12 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="p-1.5 rounded-full hover:bg-rose-50 text-[#9d9992] hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+                  className={cn(
+                    "p-1.5 rounded-full transition-colors cursor-pointer shrink-0",
+                    isVeloHub
+                      ? "hover:bg-white/20 text-white/85 hover:text-white"
+                      : "hover:bg-rose-50 text-[#9d9992] hover:text-rose-600"
+                  )}
                   title="Keluar"
                 >
                   <LogOut className="h-4 w-4" strokeWidth={2} />
@@ -1985,17 +2039,29 @@ export default function Home() {
         >
           {isSidebarOpen ? (
             /* FULL SIDEBAR (w-66) */
-            <div className="rounded-[22px] border border-[#e8e4dd] bg-white p-4 shadow-[0_2px_10px_rgba(0,0,0,0.04)] space-y-4 sticky top-[90px]">
+            <div
+              className={cn(
+                'p-4 space-y-4 sticky',
+                isVeloHub
+                  ? 'top-[76px] rounded-[22px] velohub-glass'
+                  : 'top-[90px] rounded-[22px] border border-[#e8e4dd] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.04)]'
+              )}
+            >
 
               {/* Sidebar Header */}
-              <div className="flex items-center justify-between px-2.5 pb-2.5 border-b border-[#efece6]">
-                <span className="text-[10.5px] font-extrabold uppercase tracking-[0.18em] text-[#1e4a3c]">
+              <div className={cn('flex items-center justify-between px-2.5 pb-2.5 border-b', isVeloHub ? 'border-white/80' : 'border-[#efece6]')}>
+                <span className={cn('text-[10.5px] font-extrabold uppercase tracking-[0.18em]', isVeloHub ? 'text-[#646f8a]' : 'text-[#1e4a3c]')}>
                   Menu Navigasi
                 </span>
                 <button
                   type="button"
                   onClick={toggleSidebar}
-                  className="p-1.5 rounded-full text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee] transition-colors cursor-pointer"
+                  className={cn(
+                    'p-1.5 transition-colors cursor-pointer',
+                    isVeloHub
+                      ? 'rounded-lg text-[#646f8a] hover:text-[#6c63ff] hover:bg-white'
+                      : 'rounded-full text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee]'
+                  )}
                   title="Kecilkan Sidebar (Ctrl+B)"
                 >
                   <PanelLeftClose className="h-4 w-4" strokeWidth={2} />
@@ -2005,7 +2071,7 @@ export default function Home() {
               {/* Menu Section 1: Monitoring Gudang */}
               {dashboardMenuItems.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
+                  <div className={cn('px-3 text-[10px] font-bold uppercase tracking-[0.16em]', isVeloHub ? 'text-[#94a3b8]' : 'text-[#7f8a45]')}>
                     Monitoring Gudang
                   </div>
                   <nav className="space-y-1">
@@ -2017,19 +2083,11 @@ export default function Home() {
                           key={item.id}
                           id={`sidebar-${item.id}`}
                           onClick={() => handleSelectTab(item.id)}
-                          className={cn(
-                            "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer group",
-                            isActive
-                              ? "bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold"
-                              : "text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                          )}
+                          className={getSidebarItemClass(isActive)}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <Icon
-                              className={cn(
-                                "h-4 w-4 shrink-0 transition-colors",
-                                isActive ? "text-[#d0d784]" : "text-[#8c8882] group-hover:text-[#006041]"
-                              )}
+                              className={getSidebarIconClass(isActive)}
                               strokeWidth={isActive ? 2.2 : 1.9}
                             />
                             <span className="truncate leading-normal">
@@ -2045,8 +2103,8 @@ export default function Home() {
 
               {/* Menu Section 2: Operasional & Input Data (Desktop) */}
               {operationalMenuItems.length > 0 && (
-                <div className="pt-3 border-t border-[#efece6] space-y-1.5">
-                  <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
+                <div className={cn('pt-3 border-t space-y-1.5', isVeloHub ? 'border-[#e8eef7]' : 'border-[#efece6]')}>
+                  <div className={cn('px-3 text-[10px] font-bold uppercase tracking-[0.16em]', isVeloHub ? 'text-[#94a3b8]' : 'text-[#7f8a45]')}>
                     Operasional
                   </div>
                   <nav className="space-y-1">
@@ -2058,19 +2116,11 @@ export default function Home() {
                           key={item.id}
                           id={`sidebar-${item.id}`}
                           onClick={() => handleSelectTab(item.id)}
-                          className={cn(
-                            "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer group",
-                            isActive
-                              ? "bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold"
-                              : "text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                          )}
+                          className={getSidebarItemClass(isActive)}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <Icon
-                              className={cn(
-                                "h-4 w-4 shrink-0 transition-colors",
-                                isActive ? "text-[#d0d784]" : "text-[#8c8882] group-hover:text-[#006041]"
-                              )}
+                              className={getSidebarIconClass(isActive)}
                               strokeWidth={isActive ? 2.2 : 1.9}
                             />
                             <span className="truncate leading-normal">
@@ -2086,8 +2136,8 @@ export default function Home() {
 
               {/* Menu Kelola Data & Hak Akses: Desktop */}
               {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
-                <div className="pt-3 border-t border-[#efece6] space-y-1.5">
-                  <div className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#7f8a45]">
+                <div className={cn('pt-3 border-t space-y-1.5', isVeloHub ? 'border-[#e8eef7]' : 'border-[#efece6]')}>
+                  <div className={cn('px-3 text-[10px] font-bold uppercase tracking-[0.16em]', isVeloHub ? 'text-[#94a3b8]' : 'text-[#7f8a45]')}>
                     Pengaturan &amp; Data
                   </div>
                   <div className="space-y-1">
@@ -2095,10 +2145,10 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={() => setIsUploadOpen(true)}
-                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] font-semibold text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] transition-all text-left cursor-pointer group"
+                        className={getSidebarItemClass(false)}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <Upload className="h-4 w-4 text-[#8c8882] group-hover:text-[#006041] shrink-0 transition-colors" strokeWidth={1.9} />
+                          <Upload className={getSidebarIconClass(false)} strokeWidth={1.9} />
                           <span className="truncate leading-normal">Upload Raw Data SAP</span>
                         </div>
                       </button>
@@ -2109,15 +2159,10 @@ export default function Home() {
                         type="button"
                         id="sidebar-capacity-settings"
                         onClick={() => handleSelectTab('capacity_settings')}
-                        className={cn(
-                          "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer group",
-                          activeTab === 'capacity_settings'
-                            ? "bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold"
-                            : "text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                        )}
+                        className={getSidebarItemClass(activeTab === 'capacity_settings')}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <SlidersHorizontal className={cn("h-4 w-4 shrink-0 transition-colors", activeTab === 'capacity_settings' ? "text-[#d0d784]" : "text-[#8c8882] group-hover:text-[#006041]")} strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
+                          <SlidersHorizontal className={getSidebarIconClass(activeTab === 'capacity_settings')} strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
                           <span className="truncate leading-normal">Master Kapasitas</span>
                         </div>
                       </button>
@@ -2128,15 +2173,10 @@ export default function Home() {
                         type="button"
                         id="sidebar-users"
                         onClick={() => handleSelectTab('users')}
-                        className={cn(
-                          "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer group",
-                          activeTab === 'users'
-                            ? "bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold"
-                            : "text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                        )}
+                        className={getSidebarItemClass(activeTab === 'users')}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <Users className={cn("h-4 w-4 shrink-0 transition-colors", activeTab === 'users' ? "text-[#d0d784]" : "text-[#8c8882] group-hover:text-[#006041]")} strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
+                          <Users className={getSidebarIconClass(activeTab === 'users')} strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
                           <span className="truncate leading-normal">Kelola Pengguna</span>
                         </div>
                       </button>
@@ -2147,15 +2187,10 @@ export default function Home() {
                         type="button"
                         id="sidebar-backup-archive"
                         onClick={() => handleSelectTab('backup_archive')}
-                        className={cn(
-                          "w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-[13px] transition-all text-left cursor-pointer group",
-                          activeTab === 'backup_archive'
-                            ? "bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold"
-                            : "text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold"
-                        )}
+                        className={getSidebarItemClass(activeTab === 'backup_archive')}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <Database className={cn("h-4 w-4 shrink-0 transition-colors", activeTab === 'backup_archive' ? "text-[#d0d784]" : "text-[#8c8882] group-hover:text-[#006041]")} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
+                          <Database className={getSidebarIconClass(activeTab === 'backup_archive')} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
                           <span className="truncate leading-normal">Backup &amp; Arsip Data</span>
                         </div>
                       </button>
@@ -2165,17 +2200,31 @@ export default function Home() {
               )}
 
               {/* User Profile Snippet in Sidebar Footer */}
-              <div className="pt-3 border-t border-[#efece6]">
-                <div className="p-2.5 rounded-2xl bg-[#f4f2ef] border border-[#e6e2db] flex items-center justify-between gap-2.5 hover:border-[#006041]/30 transition-colors">
+              <div className={cn('pt-3 border-t', isVeloHub ? 'border-white/80' : 'border-[#efece6]')}>
+                <div
+                  className={cn(
+                    'p-3 rounded-2xl flex items-center justify-between gap-2.5 transition-all',
+                    isVeloHub
+                      ? 'bg-gradient-to-br from-[#7B74FF] via-[#6C63FF] to-[#5B52F6] text-white shadow-[0_12px_26px_-8px_rgba(108,99,255,0.58)]'
+                      : 'bg-[#f4f2ef] border border-[#e6e2db] hover:border-[#006041]/30'
+                  )}
+                >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="h-8 w-8 rounded-full bg-[#006041] text-white flex items-center justify-center font-extrabold text-xs shrink-0">
+                    <div
+                      className={cn(
+                        'h-8 w-8 flex items-center justify-center font-extrabold text-xs shrink-0',
+                        isVeloHub
+                          ? 'rounded-xl bg-white/20 text-white backdrop-blur-xs border border-white/30'
+                          : 'rounded-full bg-[#006041] text-white'
+                      )}
+                    >
                       {currentUser.name.charAt(0).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-[#1a4034] text-xs truncate leading-snug">
+                      <div className={cn('font-bold text-xs truncate leading-snug', isVeloHub ? 'text-white' : 'text-[#1a4034]')}>
                         {currentUser.name}
                       </div>
-                      <div className="text-[11px] text-[#787470] truncate leading-snug">
+                      <div className={cn('text-[11px] truncate leading-snug', isVeloHub ? 'text-white/80' : 'text-[#787470]')}>
                         {currentUser.role === 'admin' ? 'Administrator' : 'Staff Operasional'}
                       </div>
                     </div>
@@ -2183,7 +2232,12 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="p-1.5 rounded-full hover:bg-rose-50 text-[#9d9992] hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+                    className={cn(
+                      'p-1.5 rounded-full transition-colors cursor-pointer shrink-0',
+                      isVeloHub
+                        ? 'hover:bg-white/20 text-white/85 hover:text-white'
+                        : 'hover:bg-rose-50 text-[#9d9992] hover:text-rose-600'
+                    )}
                     title="Keluar / Ganti Akun"
                   >
                     <LogOut className="h-4 w-4" strokeWidth={2} />
@@ -2192,19 +2246,26 @@ export default function Home() {
               </div>
             </div>
           ) : (
-            /* COMPACT ICON RAIL (w-15) */
-            <div className="rounded-[22px] border border-[#e8e4dd] bg-white p-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)] flex flex-col items-center gap-2 sticky top-[90px]">
+            /* COMPACT ICON RAIL (VeloHub Floating Glass Dock) */
+            <div
+              className={cn(
+                'p-2 flex flex-col items-center gap-2 sticky',
+                isVeloHub
+                  ? 'top-[76px] rounded-[22px] velohub-glass'
+                  : 'top-[90px] rounded-[22px] border border-[#e8e4dd] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.04)]'
+              )}
+            >
               {/* Expand Toggle */}
               <button
                 type="button"
                 onClick={toggleSidebar}
-                className="h-9 w-9 flex items-center justify-center rounded-full text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee] transition-all cursor-pointer"
+                className={getCompactRailBtnClass(false)}
                 title="Perluas Sidebar (Ctrl+B)"
               >
                 <PanelLeftOpen className="h-4 w-4" strokeWidth={2} />
               </button>
 
-              <div className="w-6 h-[1px] bg-[#efece6]" />
+              <div className={cn('w-6 h-[1px]', isVeloHub ? 'bg-[#e8eef7]' : 'bg-[#efece6]')} />
 
               {/* Dashboard Items */}
               <div className="space-y-1.5 w-full flex flex-col items-center">
@@ -2215,12 +2276,7 @@ export default function Home() {
                     <button
                       key={item.id}
                       onClick={() => handleSelectTab(item.id)}
-                      className={cn(
-                        "h-9 w-9 flex items-center justify-center rounded-full transition-all cursor-pointer",
-                        isActive
-                          ? "bg-[#006041] text-[#d0d784] shadow-sm font-bold"
-                          : "text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]"
-                      )}
+                      className={getCompactRailBtnClass(isActive)}
                       title={item.label}
                     >
                       <Icon className="h-4 w-4 shrink-0" strokeWidth={isActive ? 2.2 : 1.9} />
@@ -2232,7 +2288,7 @@ export default function Home() {
               {/* Operational Items */}
               {operationalMenuItems.length > 0 && (
                 <>
-                  <div className="w-6 h-[1px] bg-[#efece6]" />
+                  <div className={cn('w-6 h-[1px]', isVeloHub ? 'bg-[#e8eef7]' : 'bg-[#efece6]')} />
                   <div className="space-y-1.5 w-full flex flex-col items-center">
                     {operationalMenuItems.map((item) => {
                       const Icon = item.icon;
@@ -2241,12 +2297,7 @@ export default function Home() {
                         <button
                           key={item.id}
                           onClick={() => handleSelectTab(item.id)}
-                          className={cn(
-                            "h-9 w-9 flex items-center justify-center rounded-full transition-all cursor-pointer",
-                            isActive
-                              ? "bg-[#006041] text-[#d0d784] shadow-sm font-bold"
-                              : "text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]"
-                          )}
+                          className={getCompactRailBtnClass(isActive)}
                           title={`${item.label} (Input RTP)`}
                         >
                           <Icon className="h-4 w-4 shrink-0" strokeWidth={isActive ? 2.2 : 1.9} />
@@ -2260,13 +2311,13 @@ export default function Home() {
               {/* Admin Tools */}
               {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
                 <>
-                  <div className="w-6 h-[1px] bg-[#efece6]" />
+                  <div className={cn('w-6 h-[1px]', isVeloHub ? 'bg-[#e8eef7]' : 'bg-[#efece6]')} />
                   <div className="space-y-1.5 w-full flex flex-col items-center">
                     {canUploadSAP && (
                       <button
                         type="button"
                         onClick={() => setIsUploadOpen(true)}
-                        className="h-9 w-9 flex items-center justify-center rounded-full text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041] transition-all cursor-pointer"
+                        className={getCompactRailBtnClass(false)}
                         title="Upload Raw Data SAP"
                       >
                         <Upload className="h-4 w-4" strokeWidth={1.9} />
@@ -2276,12 +2327,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={() => handleSelectTab('capacity_settings')}
-                        className={cn(
-                          "h-9 w-9 flex items-center justify-center rounded-full transition-all cursor-pointer",
-                          activeTab === 'capacity_settings'
-                            ? "bg-[#006041] text-[#d0d784] shadow-sm font-bold"
-                            : "text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]"
-                        )}
+                        className={getCompactRailBtnClass(activeTab === 'capacity_settings')}
                         title="Master Kapasitas Gudang (Pipa & Coil)"
                       >
                         <SlidersHorizontal className="h-4 w-4" strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
@@ -2291,12 +2337,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={() => handleSelectTab('users')}
-                        className={cn(
-                          "h-9 w-9 flex items-center justify-center rounded-full transition-all cursor-pointer",
-                          activeTab === 'users'
-                            ? "bg-[#006041] text-[#d0d784] shadow-sm font-bold"
-                            : "text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]"
-                        )}
+                        className={getCompactRailBtnClass(activeTab === 'users')}
                         title="Kelola Pengguna & Roles"
                       >
                         <Users className="h-4 w-4" strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
@@ -2306,12 +2347,7 @@ export default function Home() {
                       <button
                         type="button"
                         onClick={() => handleSelectTab('backup_archive')}
-                        className={cn(
-                          "h-9 w-9 flex items-center justify-center rounded-full transition-all cursor-pointer",
-                          activeTab === 'backup_archive'
-                            ? "bg-[#006041] text-[#d0d784] shadow-sm font-bold"
-                            : "text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]"
-                        )}
+                        className={getCompactRailBtnClass(activeTab === 'backup_archive')}
                         title="Backup & Arsip Bulanan"
                       >
                         <Database className="h-4 w-4" strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
@@ -2322,9 +2358,14 @@ export default function Home() {
               )}
 
               {/* User Avatar */}
-              <div className="w-6 h-[1px] bg-[#efece6] mt-auto" />
+              <div className={cn("w-6 h-[1px] mt-auto", isVeloHub ? "bg-[#e8eef7]" : "bg-[#efece6]")} />
               <div
-                className="h-8 w-8 rounded-full bg-[#006041] text-white flex items-center justify-center font-extrabold text-xs shrink-0"
+                className={cn(
+                  "h-8 w-8 rounded-full text-white flex items-center justify-center font-extrabold text-xs shrink-0",
+                  isVeloHub
+                    ? "bg-gradient-to-br from-[#6c63ff] to-[#818cf8] shadow-[0_6px_14px_-4px_rgba(108,99,255,0.55)]"
+                    : "bg-[#006041]"
+                )}
                 title={`${currentUser.name} (${currentUser.role})`}
               >
                 {currentUser.name.charAt(0).toUpperCase()}
@@ -2391,6 +2432,11 @@ export default function Home() {
                 customerBreakdown={customerBreakdown}
                 isCustomizing={canCustomizeLayout ? isCustomizingLayout : false}
                 onNavigateToWeekly={handleNavigateToWeekly}
+                slowMovingTon={totalSlowMovingTon}
+                slowMovingPct={slowMovingPct}
+                totalNCTon={totalNCTon}
+                totalCoilStripTon={totalCoilStripTon}
+                onNavigateTab={(tab) => handleSelectTab(tab as TabType)}
               />
             )}
 

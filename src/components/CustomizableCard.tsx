@@ -88,10 +88,10 @@ export const CustomizableCard: React.FC<CustomizableCardProps> = ({
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#18191f]/60 backdrop-blur-xs p-2 sm:p-3 lg:p-4 animate-in fade-in duration-150">
         <div className="flex flex-col w-full h-full max-w-[98vw] 2xl:max-w-[1880px] rounded-[24px] border border-[#e6e2db] bg-white shadow-2xl overflow-hidden">
           {/* Expanded Header */}
-          <div className="flex items-center justify-between border-b border-[#efece6] px-6 py-4 bg-[#faf8f5] shrink-0 gap-3">
+          <div className="ecogrid-card-header flex items-center justify-between border-b border-[#efece6] px-6 py-4 bg-[#faf8f5] shrink-0 gap-3">
             <div className="flex items-center gap-3 min-w-0">
               {Icon && (
-                <div className="h-9 w-9 rounded-full bg-[#e7f0ee] text-[#006041] border border-[#cde0d9] flex items-center justify-center shrink-0">
+                <div className="ecogrid-card-icon h-9 w-9 rounded-full bg-[#e7f0ee] text-[#006041] border border-[#cde0d9] flex items-center justify-center shrink-0">
                   <Icon className="h-4 w-4" />
                 </div>
               )}
@@ -138,8 +138,8 @@ export const CustomizableCard: React.FC<CustomizableCardProps> = ({
           : ''
       } ${COL_SPAN_MAP[width] || 'col-span-12'}`}
     >
-      {/* Header Card (Fore warm linen porcelain tint) */}
-      <div className="border-b border-[#efece6] px-5 py-3.5 bg-[#faf8f5]/90 flex items-center justify-between gap-2.5">
+      {/* Header Card (Fore warm linen porcelain tint / Ecogrid pure white) */}
+      <div className="ecogrid-card-header border-b border-[#efece6] px-5 py-3.5 bg-[#faf8f5]/90 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           {isCustomizing && (
             <div className="text-[#006041] cursor-grab active:cursor-grabbing p-0.5">
@@ -147,7 +147,7 @@ export const CustomizableCard: React.FC<CustomizableCardProps> = ({
             </div>
           )}
           {Icon && (
-            <div className="h-8 w-8 rounded-full bg-[#e7f0ee] text-[#006041] flex items-center justify-center shrink-0">
+            <div className="ecogrid-card-icon h-8 w-8 rounded-full bg-[#e7f0ee] text-[#006041] flex items-center justify-center shrink-0">
               <Icon className="h-3.5 w-3.5" />
             </div>
           )}

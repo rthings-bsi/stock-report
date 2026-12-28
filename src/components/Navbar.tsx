@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { UserSession } from '@/types/auth';
 import { useHeaderExportAction } from './HeaderExportContext';
+import { UI_THEME_OPTIONS, useUITheme } from './UIThemeContext';
 
 export interface SnapshotMeta {
   snapshot_key: string;
@@ -91,6 +92,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState<boolean>(false);
   const headerExportAction = useHeaderExportAction();
+  const { theme: uiTheme, setTheme: setUiTheme, toggleTheme: toggleUiTheme, isVeloHub } = useUITheme();
   const canExport = !currentUser || currentUser.role === 'admin' || currentUser.permissions?.canExportExcel !== false;
 
   useEffect(() => {
@@ -302,17 +304,33 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md">
-      <div className="border-b border-[#e8e4dd]">
-        <div className="mx-auto flex h-[66px] w-full items-center justify-between px-3 sm:px-6 lg:px-8 2xl:px-10 gap-3">
+    <header
+      className={
+        isVeloHub
+          ? 'sticky top-0 z-40 w-full bg-[#e6eaf4]/80 backdrop-blur-md pt-2.5 pb-2 border-b border-white/60'
+          : 'sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md'
+      }
+    >
+      <div className={isVeloHub ? '' : 'border-b border-[#e8e4dd]'}>
+        <div
+          className={
+            isVeloHub
+              ? 'mx-auto flex min-h-[48px] w-full items-center justify-between px-3 sm:px-6 lg:px-8 2xl:px-10 gap-2'
+              : 'mx-auto flex h-[66px] w-full items-center justify-between px-3 sm:px-6 lg:px-8 2xl:px-10 gap-3'
+          }
+        >
           {/* Brand Header */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             {/* Mobile Menu Toggle */}
             {onToggleMobileSidebar && (
               <button
                 type="button"
                 onClick={onToggleMobileSidebar}
-                className="flex md:hidden h-9 w-9 items-center justify-center rounded-full border border-[#e6e2db] bg-[#faf8f5] text-[#1a4034] hover:text-[#006041] hover:bg-[#e7f0ee] transition-all cursor-pointer"
+                className={
+                  isVeloHub
+                    ? 'flex md:hidden h-10 w-10 items-center justify-center rounded-xl velohub-glass text-[#121726] hover:text-[#6c63ff] transition-all cursor-pointer'
+                    : 'flex md:hidden h-9 w-9 items-center justify-center rounded-full border border-[#e6e2db] bg-[#faf8f5] text-[#1a4034] hover:text-[#006041] hover:bg-[#e7f0ee] transition-all cursor-pointer'
+                }
                 title="Menu Navigasi"
                 aria-label="Toggle Mobile Menu"
               >
@@ -320,34 +338,77 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            {/* Clean Brand Logo (Unaltered SPINDO logo) */}
-            <div className="flex items-center shrink-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/spindo-logo.png"
-                alt="SPINDO Logo"
-                className="h-8 w-auto object-contain"
-              />
-            </div>
+            {isVeloHub ? (
+              <div className="inline-flex items-center gap-2.5 h-11 px-3.5 rounded-2xl bg-gradient-to-br from-[#7B74FF] via-[#6C63FF] to-[#5B52F6] text-white shadow-[0_8px_22px_-6px_rgba(108,99,255,0.58)] shrink-0">
+                <div className="h-7 w-7 rounded-lg bg-white flex items-center justify-center p-1 shadow-2xs shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/spindo-logo.png"
+                    alt="SPINDO Logo"
+                    className="h-full w-auto object-contain"
+                  />
+                </div>
+                <span className="text-[13px] font-extrabold tracking-[-0.01em] whitespace-nowrap">
+                  SPINDO 5
+                </span>
+              </div>
+            ) : (
+              <>
+                {/* Clean Brand Logo (Unaltered SPINDO logo) */}
+                <div className="flex items-center shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/spindo-logo.png"
+                    alt="SPINDO Logo"
+                    className="h-8 w-auto object-contain"
+                  />
+                </div>
 
-            <div className="hidden sm:flex items-center gap-2.5 min-w-0">
-              <div className="h-5 w-[1px] bg-[#dfd9cf]" />
-              <span className="text-xs font-extrabold tracking-[0.12em] text-[#006041] uppercase">
-                SPINDO 5
-              </span>
-            </div>
+                <div className="hidden sm:flex items-center gap-2.5 min-w-0">
+                  <div className="h-5 w-[1px] bg-[#dfd9cf]" />
+                  <span className="text-xs font-extrabold tracking-[0.12em] text-[#006041] uppercase">
+                    SPINDO 5
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Right Actions (Context-aware Export CTA + Snapshot Pill Menu) */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            {/* Fore Signature Outlined Pill CTA (Export Excel — hanya tampil jika menu aktif punya fitur export) */}
+          {/* Right Actions (UI Theme Switcher + Export CTA + Snapshot Pill Menu) */}
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Single UI Theme Toggle Button (klik untuk switch UI 1 <-> UI 2) */}
+            <button
+              type="button"
+              onClick={toggleUiTheme}
+              aria-label={isVeloHub ? 'Ganti ke UI 1 (Fore Emerald)' : 'Ganti ke UI 2 (VeloHub Spatial)'}
+              title={
+                isVeloHub
+                  ? 'Tema aktif: UI 2 (VeloHub Spatial) — Klik untuk kembali ke UI 1 (Fore Emerald)'
+                  : 'Tema aktif: UI 1 (Fore Emerald) — Klik untuk ganti ke UI 2 (VeloHub Spatial)'
+              }
+              className={
+                isVeloHub
+                  ? 'inline-flex items-center gap-1.5 h-11 px-3.5 rounded-2xl velohub-glass text-[#121726] hover:border-[#6c63ff]/45 hover:text-[#5b52f6] text-xs font-bold transition-all cursor-pointer whitespace-nowrap'
+                  : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#dfd9cf] bg-[#faf8f5] hover:border-[#006041]/50 hover:bg-[#e7f0ee]/60 text-[#1a4034] hover:text-[#006041] text-xs font-bold transition-all cursor-pointer whitespace-nowrap'
+              }
+            >
+              <span
+                className="h-2 w-2 rounded-full shrink-0"
+                style={{ backgroundColor: isVeloHub ? '#6C63FF' : '#006041' }}
+              />
+              <span>{isVeloHub ? 'UI 2' : 'UI 1'}</span>
+            </button>
+
+            {/* Context-aware Export CTA (hanya tampil jika menu aktif punya fitur export) */}
             {headerExportAction && canExport && (
               <button
                 type="button"
                 onClick={headerExportAction.onExport}
                 disabled={headerExportAction.disabled || headerExportAction.loading}
                 title={headerExportAction.title || 'Ekspor data ke Excel (.xlsx)'}
-                className="fore-pill-outline inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 text-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className={`fore-pill-outline inline-flex items-center gap-1.5 px-3.5 sm:px-4 text-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isVeloHub ? 'h-11' : 'py-1.5'
+                }`}
               >
                 {headerExportAction.loading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.2} />
@@ -360,30 +421,62 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            {/* Unified Dropdown Menu Button with Mini Calendar */}
-            <div className="relative" ref={menuRef}>
+            {/* Unified Dropdown Menu Button with Mini Calendar (+ Profile tile in VeloHub) */}
+            <div className="relative flex items-center gap-2" ref={menuRef}>
               <button
                 type="button"
                 onClick={() => {
                   fetchSnapshots();
                   setIsOpenMenu(!isOpenMenu);
                 }}
-                className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                  isOpenMenu || isCustomizingLayout
-                    ? 'border-[#006041] bg-[#e7f0ee] text-[#006041] shadow-2xs'
-                    : 'border-[#dfd9cf] bg-[#faf8f5] text-[#1a4034] hover:border-[#006041]/50 hover:bg-[#e7f0ee]/50'
-                }`}
+                className={
+                  isVeloHub
+                    ? `flex items-center gap-2 h-11 px-3.5 rounded-2xl text-xs font-bold transition-all cursor-pointer velohub-glass ${
+                        isOpenMenu || isCustomizingLayout
+                          ? 'ring-2 ring-[#6c63ff]/40 text-[#5b52f6]'
+                          : 'text-[#121726] hover:border-[#6c63ff]/40'
+                      }`
+                    : `flex items-center gap-2 border px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer rounded-full ${
+                        isOpenMenu || isCustomizingLayout
+                          ? 'border-[#006041] bg-[#e7f0ee] text-[#006041] shadow-2xs'
+                          : 'border-[#dfd9cf] bg-[#faf8f5] text-[#1a4034] hover:border-[#006041]/50 hover:bg-[#e7f0ee]/50'
+                      }`
+                }
               >
-                <CalendarIcon className="h-3.5 w-3.5 text-[#006041]" strokeWidth={2.2} />
+                <CalendarIcon className={`h-3.5 w-3.5 ${isVeloHub ? 'text-[#6c63ff]' : 'text-[#006041]'}`} strokeWidth={2.2} />
                 <span className="hidden sm:inline font-tabular">
                   {isCustomizingLayout ? 'Mode Edit Aktif' : `Tgl: ${activeDateLabel}`}
                 </span>
-                <ChevronDown className={`h-3.5 w-3.5 text-[#787470] transition-transform ${isOpenMenu ? 'rotate-180' : ''}`} strokeWidth={2.2} />
+                <ChevronDown className={`h-3.5 w-3.5 ${isVeloHub ? 'text-[#646f8a]' : 'text-[#787470]'} transition-transform ${isOpenMenu ? 'rotate-180' : ''}`} strokeWidth={2.2} />
               </button>
 
-              {/* Dropdown Content (Fore soft elevated panel) */}
+              {isVeloHub && currentUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    fetchSnapshots();
+                    setIsOpenMenu(!isOpenMenu);
+                  }}
+                  className="hidden 2xl:flex items-center gap-2.5 h-11 pl-2 pr-3.5 rounded-2xl velohub-glass hover:border-[#6c63ff]/40 transition-all cursor-pointer"
+                  title={`${currentUser.name} (${currentUser.role})`}
+                >
+                  <div className="h-7 w-7 rounded-xl bg-gradient-to-br from-[#7B74FF] to-[#5B52F6] text-white flex items-center justify-center font-extrabold text-[11px] shadow-xs shrink-0">
+                    {currentUser.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="text-left leading-tight">
+                    <div className="text-[9.5px] font-medium text-[#646f8a]">Profile</div>
+                    <div className="text-xs font-bold text-[#121726] max-w-[110px] truncate">{currentUser.name}</div>
+                  </div>
+                </button>
+              )}
+
+              {/* Dropdown Content */}
               {isOpenMenu && (
-                <div className="absolute right-0 mt-2.5 w-76 rounded-[20px] border border-[#e6e2db] bg-white p-3.5 shadow-[0_14px_38px_-10px_rgba(26,64,52,0.18)] z-50 animate-in fade-in zoom-in-95 duration-150 font-sans text-xs">
+                <div className={`absolute right-0 top-full mt-2.5 w-76 rounded-[20px] p-3.5 z-50 animate-in fade-in zoom-in-95 duration-150 font-sans text-xs ${
+                  isVeloHub
+                    ? 'velohub-glass bg-white/95!'
+                    : 'border border-[#e6e2db] bg-white shadow-[0_14px_38px_-10px_rgba(26,64,52,0.18)]'
+                }`}>
                   {/* User Info Header in Dropdown */}
                   {currentUser && (
                     <div className="mb-2.5 p-2.5 rounded-2xl bg-[#f4f2ef] border border-[#e8e4dd] text-[11px] space-y-0.5">
@@ -398,6 +491,41 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <div className="text-[#787470] text-[10.5px] font-medium">{currentUser.department}</div>
                     </div>
                   )}
+
+                  {/* Theme Switcher inside Dropdown (Mobile & Desktop quick access) */}
+                  <div className="mb-2">
+                    <div className="flex items-center gap-1.5 px-1 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#787470]">
+                      <Palette className="h-3 w-3 text-[#006041]" />
+                      <span>Tampilan UI</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {UI_THEME_OPTIONS.map((opt) => {
+                        const active = uiTheme === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setUiTheme(opt.id)}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              active
+                                ? isVeloHub
+                                  ? 'border-[#6c63ff] bg-[#efeeff] text-[#5b52f6] font-bold'
+                                  : 'border-[#006041] bg-[#e7f0ee] text-[#006041] font-bold'
+                                : 'border-[#e6e2db] bg-white hover:bg-[#f4f2ef] text-[#3d3c42] font-semibold'
+                            }`}
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: opt.swatch }}
+                            />
+                            <span className="text-[11px] truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="my-2 border-t border-[#efece6]" />
 
                   {/* 0. Upload Raw Data SAP Action (Admin Only) */}
                   {currentUser?.role === 'admin' && onOpenUpload && (

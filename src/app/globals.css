@@ -205,3 +205,286 @@ body.bg-theme-cool-grey {
 .font-tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* ============================================================================
+   UI 2: VELOHUB SPATIAL GLASS THEME
+   (Cool Silver-Mist Frosted Glass, Periwinkle Violet #6C63FF, Electric Lime #8AD81F, Signal Orange #FF6B2C)
+   Activated via <html data-ui-theme="velohub">
+   ============================================================================ */
+html[data-ui-theme="velohub"] {
+  /* Remap Tailwind v4 emerald scale -> VeloHub Periwinkle Violet scale */
+  --color-emerald-50: #f3f2ff;
+  --color-emerald-100: #e8e6ff;
+  --color-emerald-200: #d4d0ff;
+  --color-emerald-300: #b2abff;
+  --color-emerald-400: #8f86ff;
+  --color-emerald-500: #7b74ff;
+  --color-emerald-600: #6c63ff;
+  --color-emerald-700: #5b52f6;
+  --color-emerald-800: #4a41d8;
+  --color-emerald-900: #3932ad;
+  --color-emerald-950: #221d6b;
+
+  /* Remap Tailwind v4 slate scale -> Crisp Spatial Cool Silver-Slate */
+  --color-slate-50: #f7f8fc;
+  --color-slate-100: #eef1f8;
+  --color-slate-200: #dfe4f0;
+  --color-slate-300: #cbd2e4;
+  --color-slate-400: #949eb8;
+  --color-slate-500: #646f8a;
+  --color-slate-600: #49536d;
+  --color-slate-700: #333b52;
+  --color-slate-800: #1f2538;
+  --color-slate-900: #121726;
+  --color-slate-950: #090c16;
+
+  /* Remap Fore CSS custom properties */
+  --color-fore-foliage: #6c63ff;
+  --color-fore-deep: #5b52f6;
+  --color-fore-darker: #121726;
+  --color-fore-seed: #8ad81f;
+  --color-fore-seed-light: #bef264;
+  --color-fore-roast: #ff6b2c;
+  --color-fore-linen: #e8ecf5;
+  --color-fore-mint: #efeeff;
+  --color-fore-ink: #121726;
+
+  --foliage-regular: #6c63ff;
+  --foliage-deep: #5b52f6;
+  --foliage-darker: #121726;
+  --seed-regular: #8ad81f;
+  --seed-lighter: #bef264;
+  --linen-canvas: #e8ecf5;
+  --mint-soft: #efeeff;
+  --fore-ink: #121726;
+  --primary-banner: rgba(255, 255, 255, 0.78);
+  --primary-header: #6c63ff;
+  --card-radius: 18px;
+}
+
+html[data-ui-theme="velohub"] body,
+html[data-ui-theme="velohub"] body.bg-theme-clean-slate {
+  background-color: #e6eaf4;
+  background-image:
+    radial-gradient(circle at 12% 6%, rgba(255, 255, 255, 0.92) 0%, rgba(235, 240, 250, 0.65) 42%, rgba(218, 225, 242, 0.95) 100%);
+  background-attachment: fixed;
+  color: #121726;
+}
+
+html[data-ui-theme="velohub"] :focus-visible {
+  outline: 2px solid #6c63ff;
+  outline-offset: 2px;
+}
+
+html[data-ui-theme="velohub"] .bg-canvas {
+  background-color: transparent;
+}
+
+/* Signature VeloHub Frosted Spatial Glass Cards */
+html[data-ui-theme="velohub"] .fore-card {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  border-radius: 18px;
+  box-shadow:
+    0 12px 32px -14px rgba(42, 52, 92, 0.14),
+    0 1px 3px 0 rgba(42, 52, 92, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+html[data-ui-theme="velohub"] .fore-card:hover {
+  border-color: rgba(255, 255, 255, 1);
+  box-shadow:
+    0 16px 38px -14px rgba(108, 99, 255, 0.18),
+    0 2px 6px 0 rgba(42, 52, 92, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+/* VeloHub Frosted Glass Utility Panel (used in HUD overlays & modular tiles) */
+.velohub-glass {
+  background-color: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14px 36px -14px rgba(34, 44, 84, 0.2),
+    0 2px 6px rgba(34, 44, 84, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.velohub-subtile {
+  background-color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(226, 232, 244, 0.9);
+  box-shadow: 0 2px 8px -4px rgba(38, 48, 88, 0.08);
+}
+
+/* VeloHub Electric Periwinkle Solid CTA */
+html[data-ui-theme="velohub"] .fore-pill-outline,
+html[data-ui-theme="velohub"] .fore-pill-primary {
+  border-radius: 12px;
+  border: 1px solid #6c63ff;
+  background-image: linear-gradient(135deg, #7c74ff 0%, #5b52f6 100%);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 8px 20px -6px rgba(108, 99, 255, 0.55);
+}
+
+html[data-ui-theme="velohub"] .fore-pill-outline:hover,
+html[data-ui-theme="velohub"] .fore-pill-primary:hover {
+  background-image: linear-gradient(135deg, #6c63ff 0%, #4a41d8 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 24px -6px rgba(108, 99, 255, 0.68);
+}
+
+html[data-ui-theme="velohub"] .fore-dashed-pill {
+  border-radius: 10px;
+  border: 1px solid #dcd9ff;
+  background-color: #f3f2ff;
+  color: #5b52f6;
+}
+
+html[data-ui-theme="velohub"] .fore-watermark {
+  -webkit-text-stroke: 1.2px rgba(108, 99, 255, 0.09);
+}
+
+/* Cool Frost Scrollbar */
+html[data-ui-theme="velohub"] ::-webkit-scrollbar-thumb {
+  background: #c4ccdf;
+}
+html[data-ui-theme="velohub"] ::-webkit-scrollbar-thumb:hover {
+  background: #6c63ff;
+}
+
+/* VeloHub Card Header (translucent frosted white with periwinkle icon tile) */
+html[data-ui-theme="velohub"] .ecogrid-card-header {
+  background-color: rgba(255, 255, 255, 0.52) !important;
+  border-bottom-color: rgba(220, 227, 242, 0.78) !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-card-icon {
+  border-radius: 11px !important;
+  background-color: #efeeff !important;
+  color: #6c63ff !important;
+  border-color: #ddd9ff !important;
+}
+
+/* VeloHub Banner Action Controls */
+html[data-ui-theme="velohub"] .ecogrid-banner-actions button.bg-white\/12,
+html[data-ui-theme="velohub"] .ecogrid-banner-actions .bg-white\/12 {
+  background-color: rgba(238, 241, 249, 0.85) !important;
+  color: #333b52 !important;
+  border-color: rgba(212, 219, 236, 0.9) !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-banner-actions button.bg-white\/12:hover {
+  background-color: #efeeff !important;
+  color: #5b52f6 !important;
+  border-color: #d4d0ff !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-banner-actions .text-\[\#e7f0ee\] {
+  color: #49536d !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-banner-actions .text-\[\#e7f0ee\]:hover {
+  color: #5b52f6 !important;
+  background-color: #efeeff !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-banner-actions .text-\[\#d0d784\] {
+  color: #6c63ff !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-banner-actions > button.bg-white.text-\[\#006041\],
+html[data-ui-theme="velohub"] .ecogrid-banner-actions button.bg-white.text-\[\#006041\] {
+  background-image: linear-gradient(135deg, #7c74ff 0%, #5b52f6 100%) !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  box-shadow: 0 6px 16px -6px rgba(108, 99, 255, 0.55) !important;
+}
+
+html[data-ui-theme="velohub"] .ecogrid-banner-actions .bg-white\/12 button.bg-white.text-\[\#006041\] {
+  background-color: #ffffff !important;
+  background-image: none !important;
+  color: #5b52f6 !important;
+  border-radius: 9999px !important;
+  box-shadow: 0 2px 6px rgba(34, 44, 84, 0.1) !important;
+}
+
+/* Harmonize hardcoded Fore hex utility classes across all 16 dashboard views */
+html[data-ui-theme="velohub"] .from-\[\#1a4034\].to-\[\#006041\] {
+  background-image: linear-gradient(135deg, #7c74ff 0%, #5b52f6 100%) !important;
+}
+html[data-ui-theme="velohub"] .bg-\[\#006041\] { background-color: #6c63ff !important; }
+html[data-ui-theme="velohub"] .bg-\[\#047857\] { background-color: #5b52f6 !important; }
+html[data-ui-theme="velohub"] .hover\:bg-\[\#004d34\]:hover { background-color: #4a41d8 !important; }
+html[data-ui-theme="velohub"] .bg-\[\#f4f2ef\] { background-color: #eef1f8 !important; }
+html[data-ui-theme="velohub"] .hover\:bg-\[\#f4f2ef\]:hover { background-color: #e6ebf6 !important; }
+html[data-ui-theme="velohub"] .bg-\[\#faf8f5\],
+html[data-ui-theme="velohub"] .bg-\[\#faf8f5\]\/90,
+html[data-ui-theme="velohub"] .bg-\[\#f7f5f1\] { background-color: rgba(255, 255, 255, 0.72) !important; }
+html[data-ui-theme="velohub"] .hover\:bg-\[\#faf8f5\]:hover { background-color: rgba(239, 238, 255, 0.65) !important; }
+html[data-ui-theme="velohub"] .bg-\[\#efece6\] { background-color: #dfe4f0 !important; }
+html[data-ui-theme="velohub"] .bg-\[\#e7f0ee\],
+html[data-ui-theme="velohub"] .bg-\[\#e7f0ee\]\/80,
+html[data-ui-theme="velohub"] .bg-\[\#e7f0ee\]\/60 { background-color: #efeeff !important; }
+html[data-ui-theme="velohub"] .hover\:bg-\[\#e7f0ee\]:hover,
+html[data-ui-theme="velohub"] .hover\:bg-\[\#e7f0ee\]\/70:hover,
+html[data-ui-theme="velohub"] .hover\:bg-\[\#e7f0ee\]\/60:hover,
+html[data-ui-theme="velohub"] .hover\:bg-\[\#e7f0ee\]\/50:hover { background-color: #efeeff !important; }
+
+html[data-ui-theme="velohub"] .text-\[\#006041\] { color: #6c63ff !important; }
+html[data-ui-theme="velohub"] .hover\:text-\[\#006041\]:hover,
+html[data-ui-theme="velohub"] .group:hover .group-hover\:text-\[\#006041\] { color: #5b52f6 !important; }
+html[data-ui-theme="velohub"] .text-\[\#1a4034\] { color: #121726 !important; }
+html[data-ui-theme="velohub"] .hover\:text-\[\#1a4034\]:hover { color: #121726 !important; }
+html[data-ui-theme="velohub"] .text-\[\#1e4a3c\] { color: #1f2538 !important; }
+html[data-ui-theme="velohub"] .text-\[\#222126\] { color: #121726 !important; }
+html[data-ui-theme="velohub"] .text-\[\#3d3c42\],
+html[data-ui-theme="velohub"] .text-\[\#4a4950\],
+html[data-ui-theme="velohub"] .text-\[\#59575c\] { color: #49536d !important; }
+html[data-ui-theme="velohub"] .text-\[\#787470\],
+html[data-ui-theme="velohub"] .text-\[\#6e6b66\],
+html[data-ui-theme="velohub"] .text-\[\#8c8882\] { color: #646f8a !important; }
+html[data-ui-theme="velohub"] .text-\[\#9d9992\],
+html[data-ui-theme="velohub"] .text-\[\#c4bfb6\] { color: #949eb8 !important; }
+html[data-ui-theme="velohub"] .text-\[\#7f8a45\],
+html[data-ui-theme="velohub"] .text-\[\#97a259\] { color: #646f8a !important; }
+html[data-ui-theme="velohub"] .text-\[\#d0d784\] { color: #bef264 !important; }
+
+html[data-ui-theme="velohub"] .border-\[\#e6e2db\],
+html[data-ui-theme="velohub"] .border-\[\#e8e4dd\],
+html[data-ui-theme="velohub"] .border-\[\#efece6\],
+html[data-ui-theme="velohub"] .border-\[\#ddd8cf\],
+html[data-ui-theme="velohub"] .border-\[\#dfd9cf\],
+html[data-ui-theme="velohub"] .border-\[\#d9d4cb\] { border-color: rgba(216, 223, 238, 0.9) !important; }
+html[data-ui-theme="velohub"] .border-\[\#006041\] { border-color: #6c63ff !important; }
+html[data-ui-theme="velohub"] .border-\[\#006041\]\/15,
+html[data-ui-theme="velohub"] .border-\[\#006041\]\/20,
+html[data-ui-theme="velohub"] .border-\[\#006041\]\/35,
+html[data-ui-theme="velohub"] .border-\[\#cde0d9\],
+html[data-ui-theme="velohub"] .border-\[\#b2d2c7\],
+html[data-ui-theme="velohub"] .border-\[\#d6e7e1\],
+html[data-ui-theme="velohub"] .border-\[\#b8cfc6\] { border-color: #d4d0ff !important; }
+html[data-ui-theme="velohub"] .focus\:border-\[\#006041\]:focus { border-color: #6c63ff !important; }
+html[data-ui-theme="velohub"] .hover\:border-\[\#006041\]\/35:hover,
+html[data-ui-theme="velohub"] .hover\:border-\[\#006041\]\/40:hover,
+html[data-ui-theme="velohub"] .hover\:border-\[\#006041\]\/50:hover { border-color: #b2abff !important; }
+
+/* VeloHub Chart Legend Sync (matches velohubChartPlugin palette 1:1) */
+html[data-ui-theme="velohub"] .bg-\[\#10b981\],
+html[data-ui-theme="velohub"] .bg-\[\#8d9b37\] { background-color: #8ad81f !important; }
+html[data-ui-theme="velohub"] .bg-\[\#d3cec4\] { background-color: #d8e0f0 !important; }
+html[data-ui-theme="velohub"] .text-\[\#5f6c1e\] { color: #4d7c0f !important; }
+html[data-ui-theme="velohub"] .velohub-legend-grade-c { background-color: #6c63ff !important; }
+html[data-ui-theme="velohub"] .velohub-legend-repair { background-color: #ff6b2c !important; }
+html[data-ui-theme="velohub"] .velohub-legend-reject { background-color: #f43f5e !important; }
+
+/* VeloHub Spatial Table Headers & Recessed Lavender Hover */
+html[data-ui-theme="velohub"] thead tr {
+  background-color: rgba(238, 241, 249, 0.88);
+}
+html[data-ui-theme="velohub"] tbody tr:hover {
+  background-color: rgba(239, 238, 255, 0.55);
+}

@@ -1496,7 +1496,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                       {/* Custom Clean Legend */}
                       <div className="flex flex-wrap items-center gap-4 mb-3">
                         <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                          <span className="h-2 w-2 rounded-full bg-blue-500 shrink-0" />
+                          <span className="h-2 w-2 rounded-full bg-blue-500 velohub-legend-grade-c shrink-0" />
                           <span>IN NC Grade C (309)</span>
                         </div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
@@ -1504,15 +1504,15 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                           <span>IN NC Grade E (309)</span>
                         </div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                          <span className="h-2 w-2 rounded-full bg-orange-500 shrink-0" />
+                          <span className="h-2 w-2 rounded-full bg-orange-500 velohub-legend-repair shrink-0" />
                           <span>Bahan Repair (261)</span>
                         </div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                          <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                          <span className="h-2 w-2 rounded-full bg-[#10b981] shrink-0" />
                           <span>Hasil Repair (101)</span>
                         </div>
                         <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                          <span className="h-2 w-2 rounded-full bg-red-500 shrink-0" />
+                          <span className="h-2 w-2 rounded-full bg-red-500 velohub-legend-reject shrink-0" />
                           <span>Reject Repair</span>
                         </div>
                       </div>
@@ -1662,11 +1662,11 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                         {/* Clean Flat Breakdown Grid (Tonase) */}
                         <div className="grid grid-cols-2 gap-x-5 gap-y-2 pt-3 border-t border-[#efece6] mt-2 shrink-0">
                           {[
-                            { label: 'Grade C', title: 'IN NC Grade C (309)', dot: 'bg-blue-500', value: formatTon(donutChartData.totalNCInGradeCTon, { decimals: 2 }) },
+                            { label: 'Grade C', title: 'IN NC Grade C (309)', dot: 'bg-blue-500 velohub-legend-grade-c', value: formatTon(donutChartData.totalNCInGradeCTon, { decimals: 2 }) },
                             { label: 'Grade E', title: 'IN NC Grade E (309)', dot: 'bg-yellow-500', value: formatTon(donutChartData.totalNCInGradeETon, { decimals: 2 }) },
-                            { label: 'Bahan Repair', title: 'Bahan Repair (261)', dot: 'bg-orange-500', value: formatTon(donutChartData.totalOutRepTon, { decimals: 2 }) },
-                            { label: 'Hasil OK', title: 'Hasil Repair Prime (101)', dot: 'bg-emerald-500', value: formatTon(donutChartData.totalInPrimeTon, { decimals: 2 }) },
-                            { label: 'Reject Repair', title: 'Reject Repair (DG)', dot: 'bg-red-500', value: formatTon(donutChartData.totalRejectTon, { decimals: 2 }), span2: true },
+                            { label: 'Bahan Repair', title: 'Bahan Repair (261)', dot: 'bg-orange-500 velohub-legend-repair', value: formatTon(donutChartData.totalOutRepTon, { decimals: 2 }) },
+                            { label: 'Hasil OK', title: 'Hasil Repair Prime (101)', dot: 'bg-[#10b981]', value: formatTon(donutChartData.totalInPrimeTon, { decimals: 2 }) },
+                            { label: 'Reject Repair', title: 'Reject Repair (DG)', dot: 'bg-red-500 velohub-legend-reject', value: formatTon(donutChartData.totalRejectTon, { decimals: 2 }), span2: true },
                           ].map((item) => (
                             <div
                               key={item.label}
@@ -1734,11 +1734,11 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
                         {/* Clean Flat Breakdown Grid (Qty) */}
                         <div className="grid grid-cols-2 gap-x-5 gap-y-2 pt-3 border-t border-[#efece6] mt-2 shrink-0">
                           {[
-                            { label: 'Grade C', title: 'IN NC Grade C (309)', dot: 'bg-blue-500', value: formatQty(donutChartData.totalNCInGradeCQty) },
+                            { label: 'Grade C', title: 'IN NC Grade C (309)', dot: 'bg-blue-500 velohub-legend-grade-c', value: formatQty(donutChartData.totalNCInGradeCQty) },
                             { label: 'Grade E', title: 'IN NC Grade E (309)', dot: 'bg-yellow-500', value: formatQty(donutChartData.totalNCInGradeEQty) },
-                            { label: 'Bahan Repair', title: 'Bahan Repair (261)', dot: 'bg-orange-500', value: formatQty(donutChartData.totalOutRepQty) },
-                            { label: 'Hasil OK', title: 'Hasil Repair Prime (101)', dot: 'bg-emerald-500', value: formatQty(donutChartData.totalInPrimeQty) },
-                            { label: 'Reject Repair', title: 'Reject Repair (DG)', dot: 'bg-red-500', value: formatQty(donutChartData.totalRejectQty), span2: true },
+                            { label: 'Bahan Repair', title: 'Bahan Repair (261)', dot: 'bg-orange-500 velohub-legend-repair', value: formatQty(donutChartData.totalOutRepQty) },
+                            { label: 'Hasil OK', title: 'Hasil Repair Prime (101)', dot: 'bg-[#10b981]', value: formatQty(donutChartData.totalInPrimeQty) },
+                            { label: 'Reject Repair', title: 'Reject Repair (DG)', dot: 'bg-red-500 velohub-legend-reject', value: formatQty(donutChartData.totalRejectQty), span2: true },
                           ].map((item) => (
                             <div
                               key={item.label}
@@ -1782,7 +1782,7 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
               {
                 label: 'Grade C',
                 title: `IN NC Grade C (309)${unitSuffix}`,
-                dot: 'bg-blue-500',
+                dot: 'bg-blue-500 velohub-legend-grade-c',
                 value: isTon ? formatTon(avgMonthlyChartData.avgCTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgCQty)),
               },
               {
@@ -1794,19 +1794,19 @@ export const NCProgressView: React.FC<NCProgressViewProps> = ({
               {
                 label: 'Bahan Repair',
                 title: `Bahan Repair (261)${unitSuffix}`,
-                dot: 'bg-orange-500',
+                dot: 'bg-orange-500 velohub-legend-repair',
                 value: isTon ? formatTon(avgMonthlyChartData.avgOutRepTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgOutRepQty)),
               },
               {
                 label: 'Hasil OK',
                 title: `Hasil OK Prime (101)${unitSuffix}`,
-                dot: 'bg-emerald-500',
+                dot: 'bg-[#10b981]',
                 value: isTon ? formatTon(avgMonthlyChartData.avgInPrimeTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgInPrimeQty)),
               },
               {
                 label: 'Reject Repair',
                 title: `Reject Repair (DG)${unitSuffix}`,
-                dot: 'bg-red-500',
+                dot: 'bg-red-500 velohub-legend-reject',
                 value: isTon ? formatTon(avgMonthlyChartData.avgRejectTon, { decimals: 2 }) : formatQty(Math.round(avgMonthlyChartData.avgRejectQty)),
                 span2: true,
               },
