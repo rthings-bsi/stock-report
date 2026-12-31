@@ -488,3 +488,55 @@ html[data-ui-theme="velohub"] thead tr {
 html[data-ui-theme="velohub"] tbody tr:hover {
   background-color: rgba(239, 238, 255, 0.55);
 }
+
+/* ============================================================================
+   Coming Soon Orbital & Shimmer Animations (GPU-accelerated, lightweight)
+   ============================================================================ */
+@keyframes cs-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes cs-orbit-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes cs-orbit-reverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes cs-shimmer {
+  0% { transform: translateX(-120%); }
+  60%, 100% { transform: translateX(120%); }
+}
+
+@keyframes cs-pulse-slow {
+  0%, 100% { transform: scale(1); opacity: 0.4; }
+  50% { transform: scale(1.12); opacity: 0.65; }
+}
+
+@keyframes cs-bar-wave {
+  0%, 100% { width: 35%; opacity: 0.7; }
+  50% { width: 92%; opacity: 1; }
+}
+
+.cs-float {
+  animation: cs-float 3.4s ease-in-out infinite;
+}
+.cs-orbit-slow {
+  animation: cs-orbit-slow 16s linear infinite;
+}
+.cs-orbit-reverse {
+  animation: cs-orbit-reverse 22s linear infinite;
+}
+.cs-shimmer {
+  animation: cs-shimmer 2.8s ease-in-out infinite;
+}
+.cs-pulse-slow {
+  animation: cs-pulse-slow 5s ease-in-out infinite;
+}
+.cs-bar-wave {
+  animation: cs-bar-wave 2.4s ease-in-out infinite;
+}

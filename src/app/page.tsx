@@ -68,6 +68,18 @@ import { clearWeeklyAnalyticsCache } from '@/lib/weeklyCache';
 import { clearProductivityCache } from '@/lib/productivityCache';
 import { clearStoHistoryCache } from '@/lib/stoHistoryCache';
 import { UploadModal } from '@/components/UploadModal';
+import { SidebarNav } from '@/components/SidebarNav';
+import { ComingSoonView } from '@/components/ComingSoonView';
+import { StockOverviewView } from '@/components/StockOverviewView';
+import { OnTimeDeliveryView } from '@/components/OnTimeDeliveryView';
+import { RetrievalTimeView } from '@/components/RetrievalTimeView';
+import { ManpowerOvertimeView } from '@/components/ManpowerOvertimeView';
+import {
+  VALID_TABS,
+  COMING_SOON_TABS,
+  type TabType,
+  getComingSoonMeta,
+} from '@/lib/sidebarMenuConfig';
 import {
   initialPipeCapacityData,
   initialFastSlowData,
@@ -105,28 +117,6 @@ import {
 import { ParsedWarehouseState } from '@/lib/parser';
 import { matchesStoScopes } from '@/lib/parseStockOpname';
 import { cn, formatTon, formatPercent } from '@/lib/utils';
-
-const VALID_TABS = [
-  'capacity',
-  'fastslow',
-  'coilstrip',
-  'nc',
-  'nc_progress',
-  'sto',
-  'audit_sloc',
-  'productivity',
-  'weekly_analytics',
-  'loo',
-  'unfifo',
-  'packaging',
-  'incoming_pkg',
-  'pkg_master',
-  'capacity_settings',
-  'users',
-  'backup_archive',
-] as const;
-
-type TabType = (typeof VALID_TABS)[number];
 
 const UPLOAD_CHUNK_MAX_BYTES = 2_200_000;
 const UPLOAD_CHUNK_CONCURRENCY = 3;
@@ -1680,13 +1670,35 @@ export default function Home() {
   // Compute all available tabs allowed for current user
   const availableTabs = useMemo(() => {
     const tabs: TabType[] = [];
+    if (currentUser?.role === 'admin' || userPermissions.viewCapacity) {
+      tabs.push('inv_stock_overview');
+    }
+    if (
+      currentUser?.role === 'admin' ||
+      userPermissions.viewLoo ||
+      userPermissions.viewProductivity ||
+      userPermissions.viewCapacity
+    ) {
+      tabs.push('op_otd');
+      tabs.push('op_retrieval_time');
+    }
+    if (
+      currentUser?.role === 'admin' ||
+      userPermissions.viewProductivity ||
+      userPermissions.viewCapacity
+    ) {
+      tabs.push('op_manpower_overtime');
+    }
     dashboardMenuItems.forEach((i) => tabs.push(i.id as TabType));
     operationalMenuItems.forEach((i) => tabs.push(i.id as TabType));
     if (viewCapacitySettings) tabs.push('capacity_settings');
     if (canManageUsers) tabs.push('users');
     if (viewBackupArchive) tabs.push('backup_archive');
+    COMING_SOON_TABS.forEach((t) => tabs.push(t));
     return tabs;
   }, [dashboardMenuItems, operationalMenuItems, viewCapacitySettings, canManageUsers, viewBackupArchive]);
+
+  const activeComingSoonMeta = useMemo(() => getComingSoonMeta(activeTab), [activeTab]);
 
   // Handler simpan master kapasitas gudang (Pipa & Coil)
   const handleSaveCapacityConfig = async (newConfig: WarehouseCapacityConfig) => {
@@ -1734,54 +1746,6 @@ export default function Home() {
     return <LoginPage onLogin={handleLogin} />;
   }
 
-  const getSidebarItemClass = (isActive: boolean) =>
-    cn(
-      'w-full flex items-center justify-between px-3.5 py-2.5 text-[13px] transition-all text-left cursor-pointer group',
-      isVeloHub
-        ? cn(
-            'rounded-xl',
-            isActive
-              ? 'bg-gradient-to-r from-[#7B74FF] to-[#5B52F6] text-white shadow-[0_8px_20px_-6px_rgba(108,99,255,0.6)] font-bold'
-              : 'bg-white/45 text-[#49536d] hover:bg-white/95 hover:text-[#121726] border border-transparent hover:border-white font-semibold'
-          )
-        : cn(
-            'rounded-full',
-            isActive
-              ? 'bg-[#006041] text-white shadow-[0_6px_18px_-6px_rgba(0,96,65,0.5)] font-bold'
-              : 'text-[#4a4950] hover:bg-[#e7f0ee] hover:text-[#006041] font-semibold'
-          )
-    );
-
-  const getSidebarIconClass = (isActive: boolean) =>
-    cn(
-      'h-4 w-4 shrink-0 transition-colors',
-      isVeloHub
-        ? isActive
-          ? 'text-white'
-          : 'text-[#646f8a] group-hover:text-[#6c63ff]'
-        : isActive
-        ? 'text-[#d0d784]'
-        : 'text-[#8c8882] group-hover:text-[#006041]'
-    );
-
-  const getCompactRailBtnClass = (isActive: boolean) =>
-    cn(
-      'h-10 w-10 flex items-center justify-center transition-all cursor-pointer',
-      isVeloHub
-        ? cn(
-            'rounded-xl',
-            isActive
-              ? 'bg-gradient-to-br from-[#7B74FF] to-[#5B52F6] text-white shadow-[0_8px_18px_-5px_rgba(108,99,255,0.62)] font-bold'
-              : 'bg-white/85 text-[#49536d] border border-white/95 shadow-[0_3px_10px_-4px_rgba(38,48,88,0.12)] hover:bg-white hover:text-[#6c63ff]'
-          )
-        : cn(
-            'h-9 w-9 rounded-full',
-            isActive
-              ? 'bg-[#006041] text-[#d0d784] shadow-sm font-bold'
-              : 'text-[#787470] hover:bg-[#e7f0ee] hover:text-[#006041]'
-          )
-    );
-
   return (
     <HeaderExportProvider>
     <div className={cn(
@@ -1813,565 +1777,53 @@ export default function Home() {
         onLogout={handleLogout}
       />
 
-      {/* Mobile Drawer Navigation (Fore soft mint-porcelain slide drawer) */}
+      {/* Mobile Drawer Navigation (Proposed 2027 Accordion Sidebar) */}
       {isMobileSidebarOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
             className="fixed inset-0 bg-[#18191f]/45 backdrop-blur-xs transition-opacity animate-in fade-in duration-150"
             onClick={() => setIsMobileSidebarOpen(false)}
           />
-          <div className={cn(
-            "relative flex w-full max-w-xs flex-1 flex-col p-4 shadow-2xl overflow-y-auto space-y-4 animate-in slide-in-from-left duration-200 border-r",
-            isVeloHub ? "bg-[#f8fafc] border-[#e8eef7]" : "bg-[#faf8f5] border-[#e6e2db]"
-          )}>
-            <div className={cn("flex items-center justify-between border-b pb-3.5", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
-              <div className="flex items-center gap-2.5">
-                <div className={cn("flex h-9 items-center justify-center rounded-xl bg-white px-2 py-1 border shrink-0", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/spindo-logo.png"
-                    alt="SPINDO Logo"
-                    className="h-6 w-auto object-contain"
-                  />
-                </div>
-                <span className={cn("text-xs font-extrabold tracking-[0.12em] uppercase", isVeloHub ? "text-[#0f172a]" : "text-[#006041]")}>Menu Sistem</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsMobileSidebarOpen(false)}
-                className={cn(
-                  "h-8 w-8 rounded-full flex items-center justify-center transition-colors cursor-pointer",
-                  isVeloHub
-                    ? "text-slate-500 hover:text-[#6c63ff] hover:bg-[#efeeff]"
-                    : "text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee]"
-                )}
-                title="Tutup Menu"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Section 1: Monitoring Gudang (Mobile) */}
-            {dashboardMenuItems.length > 0 && (
-              <div className="space-y-1.5">
-                <div className={cn("px-3 text-[10px] font-bold uppercase tracking-[0.16em]", isVeloHub ? "text-slate-400" : "text-[#7f8a45]")}>
-                  Monitoring Gudang
-                </div>
-                <nav className="space-y-1">
-                  {dashboardMenuItems.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          handleSelectTab(item.id);
-                          setIsMobileSidebarOpen(false);
-                        }}
-                        className={getSidebarItemClass(isActive)}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Icon className={getSidebarIconClass(isActive)} strokeWidth={isActive ? 2.2 : 1.9} />
-                          <span className="truncate leading-normal">{item.label}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </nav>
-              </div>
-            )}
-
-            {/* Section 2: Operasional & Input Data (Mobile) */}
-            {operationalMenuItems.length > 0 && (
-              <div className={cn("pt-3 border-t space-y-1.5", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
-                <div className={cn("px-3 text-[10px] font-bold uppercase tracking-[0.16em]", isVeloHub ? "text-slate-400" : "text-[#7f8a45]")}>
-                  Operasional
-                </div>
-                <nav className="space-y-1">
-                  {operationalMenuItems.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          handleSelectTab(item.id);
-                          setIsMobileSidebarOpen(false);
-                        }}
-                        className={getSidebarItemClass(isActive)}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Icon className={getSidebarIconClass(isActive)} strokeWidth={isActive ? 2.2 : 1.9} />
-                          <span className="truncate leading-normal">{item.label}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </nav>
-              </div>
-            )}
-
-            {/* Menu Kelola Data & Hak Akses: Mobile */}
-            {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
-              <div className={cn("pt-3 border-t space-y-1.5", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
-                <div className={cn("px-3 text-[10px] font-bold uppercase tracking-[0.16em]", isVeloHub ? "text-slate-400" : "text-[#7f8a45]")}>
-                  Pengaturan &amp; Data
-                </div>
-                <div className="space-y-1">
-                  {canUploadSAP && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUploadOpen(true);
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      className={getSidebarItemClass(false)}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <Upload className={cn("h-4 w-4 shrink-0", isVeloHub ? "text-[#6c63ff]" : "text-[#006041]")} strokeWidth={2} />
-                        <span className="truncate leading-normal">Upload Raw Data SAP</span>
-                      </div>
-                    </button>
-                  )}
-
-                  {viewCapacitySettings && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleSelectTab('capacity_settings');
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      className={getSidebarItemClass(activeTab === 'capacity_settings')}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <SlidersHorizontal className={getSidebarIconClass(activeTab === 'capacity_settings')} strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
-                        <span className="truncate leading-normal">Master Kapasitas</span>
-                      </div>
-                    </button>
-                  )}
-
-                  {canManageUsers && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleSelectTab('users');
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      className={getSidebarItemClass(activeTab === 'users')}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <Users className={getSidebarIconClass(activeTab === 'users')} strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
-                        <span className="truncate leading-normal">Kelola Pengguna</span>
-                      </div>
-                    </button>
-                  )}
-
-                  {viewBackupArchive && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleSelectTab('backup_archive');
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      className={getSidebarItemClass(activeTab === 'backup_archive')}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <Database className={getSidebarIconClass(activeTab === 'backup_archive')} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
-                        <span className="truncate leading-normal">Backup &amp; Arsip Data</span>
-                      </div>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Mobile User Profile Footer */}
-            <div className={cn("pt-3 border-t mt-auto", isVeloHub ? "border-[#e8eef7]" : "border-[#e6e2db]")}>
-              <div className={cn(
-                "p-2.5 rounded-2xl flex items-center justify-between gap-2.5",
-                isVeloHub
-                  ? "bg-gradient-to-br from-[#6c63ff] via-[#5b52f6] to-[#818cf8] text-white shadow-[0_12px_24px_-10px_rgba(108,99,255,0.55)]"
-                  : "bg-white border border-[#e6e2db]"
-              )}>
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={cn(
-                    "h-8 w-8 rounded-full flex items-center justify-center font-extrabold text-xs shrink-0",
-                    isVeloHub
-                      ? "bg-white/20 text-white border border-white/30"
-                      : "bg-[#006041] text-white"
-                  )}>
-                    {currentUser.name.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className={cn("font-bold text-xs truncate leading-snug", isVeloHub ? "text-white" : "text-[#1a4034]")}>{currentUser.name}</div>
-                    <div className={cn("text-[11px] truncate leading-snug", isVeloHub ? "text-white/80" : "text-[#787470]")}>
-                      {currentUser.role === 'admin' ? 'Administrator' : 'Staff Operasional'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className={cn(
-                    "p-1.5 rounded-full transition-colors cursor-pointer shrink-0",
-                    isVeloHub
-                      ? "hover:bg-white/20 text-white/85 hover:text-white"
-                      : "hover:bg-rose-50 text-[#9d9992] hover:text-rose-600"
-                  )}
-                  title="Keluar"
-                >
-                  <LogOut className="h-4 w-4" strokeWidth={2} />
-                </button>
-              </div>
-            </div>
-          </div>
+          <SidebarNav
+            mode="mobile-drawer"
+            activeTab={activeTab}
+            onSelectTab={handleSelectTab}
+            onCloseMobile={() => setIsMobileSidebarOpen(false)}
+            currentUser={currentUser}
+            userPermissions={userPermissions}
+            canUploadSAP={canUploadSAP}
+            viewCapacitySettings={viewCapacitySettings}
+            canManageUsers={canManageUsers}
+            viewBackupArchive={viewBackupArchive}
+            onOpenUpload={() => setIsUploadOpen(true)}
+            onLogout={handleLogout}
+          />
         </div>
       )}
 
       {/* Main Layout Container with Sidebar */}
       <div className="flex-1 flex w-full mx-auto px-3 sm:px-6 lg:px-8 2xl:px-10 py-6 gap-6">
-        {/* Fore Organic Floating Sidebar (Expandable / Collapsible Rail) */}
+        {/* Proposed 2027 Accordion Floating Sidebar (Expandable / Collapsible Rail) */}
         <aside
           className={cn(
             "shrink-0 hidden md:flex flex-col transition-all duration-200",
-            isSidebarOpen ? "w-66" : "w-15"
+            isSidebarOpen ? "w-68" : "w-15"
           )}
         >
-          {isSidebarOpen ? (
-            /* FULL SIDEBAR (w-66) */
-            <div
-              className={cn(
-                'p-4 space-y-4 sticky',
-                isVeloHub
-                  ? 'top-[76px] rounded-[22px] velohub-glass'
-                  : 'top-[90px] rounded-[22px] border border-[#e8e4dd] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.04)]'
-              )}
-            >
-
-              {/* Sidebar Header */}
-              <div className={cn('flex items-center justify-between px-2.5 pb-2.5 border-b', isVeloHub ? 'border-white/80' : 'border-[#efece6]')}>
-                <span className={cn('text-[10.5px] font-extrabold uppercase tracking-[0.18em]', isVeloHub ? 'text-[#646f8a]' : 'text-[#1e4a3c]')}>
-                  Menu Navigasi
-                </span>
-                <button
-                  type="button"
-                  onClick={toggleSidebar}
-                  className={cn(
-                    'p-1.5 transition-colors cursor-pointer',
-                    isVeloHub
-                      ? 'rounded-lg text-[#646f8a] hover:text-[#6c63ff] hover:bg-white'
-                      : 'rounded-full text-[#787470] hover:text-[#006041] hover:bg-[#e7f0ee]'
-                  )}
-                  title="Kecilkan Sidebar (Ctrl+B)"
-                >
-                  <PanelLeftClose className="h-4 w-4" strokeWidth={2} />
-                </button>
-              </div>
-
-              {/* Menu Section 1: Monitoring Gudang */}
-              {dashboardMenuItems.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className={cn('px-3 text-[10px] font-bold uppercase tracking-[0.16em]', isVeloHub ? 'text-[#94a3b8]' : 'text-[#7f8a45]')}>
-                    Monitoring Gudang
-                  </div>
-                  <nav className="space-y-1">
-                    {dashboardMenuItems.map((item) => {
-                      const Icon = item.icon;
-                      const isActive = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          id={`sidebar-${item.id}`}
-                          onClick={() => handleSelectTab(item.id)}
-                          className={getSidebarItemClass(isActive)}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <Icon
-                              className={getSidebarIconClass(isActive)}
-                              strokeWidth={isActive ? 2.2 : 1.9}
-                            />
-                            <span className="truncate leading-normal">
-                              {item.label}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </nav>
-                </div>
-              )}
-
-              {/* Menu Section 2: Operasional & Input Data (Desktop) */}
-              {operationalMenuItems.length > 0 && (
-                <div className={cn('pt-3 border-t space-y-1.5', isVeloHub ? 'border-[#e8eef7]' : 'border-[#efece6]')}>
-                  <div className={cn('px-3 text-[10px] font-bold uppercase tracking-[0.16em]', isVeloHub ? 'text-[#94a3b8]' : 'text-[#7f8a45]')}>
-                    Operasional
-                  </div>
-                  <nav className="space-y-1">
-                    {operationalMenuItems.map((item) => {
-                      const Icon = item.icon;
-                      const isActive = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          id={`sidebar-${item.id}`}
-                          onClick={() => handleSelectTab(item.id)}
-                          className={getSidebarItemClass(isActive)}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <Icon
-                              className={getSidebarIconClass(isActive)}
-                              strokeWidth={isActive ? 2.2 : 1.9}
-                            />
-                            <span className="truncate leading-normal">
-                              {item.label}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </nav>
-                </div>
-              )}
-
-              {/* Menu Kelola Data & Hak Akses: Desktop */}
-              {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
-                <div className={cn('pt-3 border-t space-y-1.5', isVeloHub ? 'border-[#e8eef7]' : 'border-[#efece6]')}>
-                  <div className={cn('px-3 text-[10px] font-bold uppercase tracking-[0.16em]', isVeloHub ? 'text-[#94a3b8]' : 'text-[#7f8a45]')}>
-                    Pengaturan &amp; Data
-                  </div>
-                  <div className="space-y-1">
-                    {canUploadSAP && (
-                      <button
-                        type="button"
-                        onClick={() => setIsUploadOpen(true)}
-                        className={getSidebarItemClass(false)}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Upload className={getSidebarIconClass(false)} strokeWidth={1.9} />
-                          <span className="truncate leading-normal">Upload Raw Data SAP</span>
-                        </div>
-                      </button>
-                    )}
-
-                    {viewCapacitySettings && (
-                      <button
-                        type="button"
-                        id="sidebar-capacity-settings"
-                        onClick={() => handleSelectTab('capacity_settings')}
-                        className={getSidebarItemClass(activeTab === 'capacity_settings')}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <SlidersHorizontal className={getSidebarIconClass(activeTab === 'capacity_settings')} strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
-                          <span className="truncate leading-normal">Master Kapasitas</span>
-                        </div>
-                      </button>
-                    )}
-
-                    {canManageUsers && (
-                      <button
-                        type="button"
-                        id="sidebar-users"
-                        onClick={() => handleSelectTab('users')}
-                        className={getSidebarItemClass(activeTab === 'users')}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Users className={getSidebarIconClass(activeTab === 'users')} strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
-                          <span className="truncate leading-normal">Kelola Pengguna</span>
-                        </div>
-                      </button>
-                    )}
-
-                    {viewBackupArchive && (
-                      <button
-                        type="button"
-                        id="sidebar-backup-archive"
-                        onClick={() => handleSelectTab('backup_archive')}
-                        className={getSidebarItemClass(activeTab === 'backup_archive')}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Database className={getSidebarIconClass(activeTab === 'backup_archive')} strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
-                          <span className="truncate leading-normal">Backup &amp; Arsip Data</span>
-                        </div>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* User Profile Snippet in Sidebar Footer */}
-              <div className={cn('pt-3 border-t', isVeloHub ? 'border-white/80' : 'border-[#efece6]')}>
-                <div
-                  className={cn(
-                    'p-3 rounded-2xl flex items-center justify-between gap-2.5 transition-all',
-                    isVeloHub
-                      ? 'bg-gradient-to-br from-[#7B74FF] via-[#6C63FF] to-[#5B52F6] text-white shadow-[0_12px_26px_-8px_rgba(108,99,255,0.58)]'
-                      : 'bg-[#f4f2ef] border border-[#e6e2db] hover:border-[#006041]/30'
-                  )}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={cn(
-                        'h-8 w-8 flex items-center justify-center font-extrabold text-xs shrink-0',
-                        isVeloHub
-                          ? 'rounded-xl bg-white/20 text-white backdrop-blur-xs border border-white/30'
-                          : 'rounded-full bg-[#006041] text-white'
-                      )}
-                    >
-                      {currentUser.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <div className={cn('font-bold text-xs truncate leading-snug', isVeloHub ? 'text-white' : 'text-[#1a4034]')}>
-                        {currentUser.name}
-                      </div>
-                      <div className={cn('text-[11px] truncate leading-snug', isVeloHub ? 'text-white/80' : 'text-[#787470]')}>
-                        {currentUser.role === 'admin' ? 'Administrator' : 'Staff Operasional'}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className={cn(
-                      'p-1.5 rounded-full transition-colors cursor-pointer shrink-0',
-                      isVeloHub
-                        ? 'hover:bg-white/20 text-white/85 hover:text-white'
-                        : 'hover:bg-rose-50 text-[#9d9992] hover:text-rose-600'
-                    )}
-                    title="Keluar / Ganti Akun"
-                  >
-                    <LogOut className="h-4 w-4" strokeWidth={2} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            /* COMPACT ICON RAIL (VeloHub Floating Glass Dock) */
-            <div
-              className={cn(
-                'p-2 flex flex-col items-center gap-2 sticky',
-                isVeloHub
-                  ? 'top-[76px] rounded-[22px] velohub-glass'
-                  : 'top-[90px] rounded-[22px] border border-[#e8e4dd] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.04)]'
-              )}
-            >
-              {/* Expand Toggle */}
-              <button
-                type="button"
-                onClick={toggleSidebar}
-                className={getCompactRailBtnClass(false)}
-                title="Perluas Sidebar (Ctrl+B)"
-              >
-                <PanelLeftOpen className="h-4 w-4" strokeWidth={2} />
-              </button>
-
-              <div className={cn('w-6 h-[1px]', isVeloHub ? 'bg-[#e8eef7]' : 'bg-[#efece6]')} />
-
-              {/* Dashboard Items */}
-              <div className="space-y-1.5 w-full flex flex-col items-center">
-                {dashboardMenuItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => handleSelectTab(item.id)}
-                      className={getCompactRailBtnClass(isActive)}
-                      title={item.label}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" strokeWidth={isActive ? 2.2 : 1.9} />
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Operational Items */}
-              {operationalMenuItems.length > 0 && (
-                <>
-                  <div className={cn('w-6 h-[1px]', isVeloHub ? 'bg-[#e8eef7]' : 'bg-[#efece6]')} />
-                  <div className="space-y-1.5 w-full flex flex-col items-center">
-                    {operationalMenuItems.map((item) => {
-                      const Icon = item.icon;
-                      const isActive = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => handleSelectTab(item.id)}
-                          className={getCompactRailBtnClass(isActive)}
-                          title={`${item.label} (Input RTP)`}
-                        >
-                          <Icon className="h-4 w-4 shrink-0" strokeWidth={isActive ? 2.2 : 1.9} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-
-              {/* Admin Tools */}
-              {(canUploadSAP || canManageUsers || viewCapacitySettings || viewBackupArchive) && (
-                <>
-                  <div className={cn('w-6 h-[1px]', isVeloHub ? 'bg-[#e8eef7]' : 'bg-[#efece6]')} />
-                  <div className="space-y-1.5 w-full flex flex-col items-center">
-                    {canUploadSAP && (
-                      <button
-                        type="button"
-                        onClick={() => setIsUploadOpen(true)}
-                        className={getCompactRailBtnClass(false)}
-                        title="Upload Raw Data SAP"
-                      >
-                        <Upload className="h-4 w-4" strokeWidth={1.9} />
-                      </button>
-                    )}
-                    {viewCapacitySettings && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectTab('capacity_settings')}
-                        className={getCompactRailBtnClass(activeTab === 'capacity_settings')}
-                        title="Master Kapasitas Gudang (Pipa & Coil)"
-                      >
-                        <SlidersHorizontal className="h-4 w-4" strokeWidth={activeTab === 'capacity_settings' ? 2.2 : 1.9} />
-                      </button>
-                    )}
-                    {canManageUsers && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectTab('users')}
-                        className={getCompactRailBtnClass(activeTab === 'users')}
-                        title="Kelola Pengguna & Roles"
-                      >
-                        <Users className="h-4 w-4" strokeWidth={activeTab === 'users' ? 2.2 : 1.9} />
-                      </button>
-                    )}
-                    {viewBackupArchive && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectTab('backup_archive')}
-                        className={getCompactRailBtnClass(activeTab === 'backup_archive')}
-                        title="Backup & Arsip Bulanan"
-                      >
-                        <Database className="h-4 w-4" strokeWidth={activeTab === 'backup_archive' ? 2.2 : 1.9} />
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {/* User Avatar */}
-              <div className={cn("w-6 h-[1px] mt-auto", isVeloHub ? "bg-[#e8eef7]" : "bg-[#efece6]")} />
-              <div
-                className={cn(
-                  "h-8 w-8 rounded-full text-white flex items-center justify-center font-extrabold text-xs shrink-0",
-                  isVeloHub
-                    ? "bg-gradient-to-br from-[#6c63ff] to-[#818cf8] shadow-[0_6px_14px_-4px_rgba(108,99,255,0.55)]"
-                    : "bg-[#006041]"
-                )}
-                title={`${currentUser.name} (${currentUser.role})`}
-              >
-                {currentUser.name.charAt(0).toUpperCase()}
-              </div>
-            </div>
-          )}
+          <SidebarNav
+            mode={isSidebarOpen ? 'desktop-expanded' : 'desktop-compact'}
+            activeTab={activeTab}
+            onSelectTab={handleSelectTab}
+            onToggleSidebar={toggleSidebar}
+            currentUser={currentUser}
+            userPermissions={userPermissions}
+            canUploadSAP={canUploadSAP}
+            viewCapacitySettings={viewCapacitySettings}
+            canManageUsers={canManageUsers}
+            viewBackupArchive={viewBackupArchive}
+            onOpenUpload={() => setIsUploadOpen(true)}
+            onLogout={handleLogout}
+          />
         </aside>
 
         {/* Content Area */}
@@ -2424,6 +1876,63 @@ export default function Home() {
 
           {/* Active Tab View */}
           <div className="space-y-6">
+            {activeTab === 'inv_stock_overview' && (currentUser.role === 'admin' || userPermissions.viewCapacity) && (
+              <StockOverviewView
+                pipeCapacities={effectivePipeCapacities}
+                coilStripData={effectiveCoilStripData}
+                ncWarehouseData={ncWarehouseData}
+                ncItems={ncItems}
+                looSTData={looSTData}
+                looLTData={looLTData}
+                unfifoPipeData={unfifoPipeData}
+                unfifoCoilData={unfifoCoilData}
+                lastUpdated={lastUpdated}
+              />
+            )}
+
+            {activeTab === 'op_otd' &&
+              (currentUser.role === 'admin' ||
+                userPermissions.viewLoo ||
+                userPermissions.viewProductivity ||
+                userPermissions.viewCapacity) && (
+                <OnTimeDeliveryView
+                  canSync={
+                    currentUser.role === 'admin' ||
+                    Boolean(userPermissions.canUploadProductivity) ||
+                    Boolean(userPermissions.canUploadLoo) ||
+                    Boolean(userPermissions.canSaveSnapshot)
+                  }
+                />
+              )}
+
+            {activeTab === 'op_retrieval_time' &&
+              (currentUser.role === 'admin' ||
+                userPermissions.viewLoo ||
+                userPermissions.viewProductivity ||
+                userPermissions.viewCapacity) && (
+                <RetrievalTimeView
+                  canSync={
+                    currentUser.role === 'admin' ||
+                    Boolean(userPermissions.canUploadProductivity) ||
+                    Boolean(userPermissions.canUploadLoo) ||
+                    Boolean(userPermissions.canSaveSnapshot)
+                  }
+                />
+              )}
+
+            {activeTab === 'op_manpower_overtime' &&
+              (currentUser.role === 'admin' ||
+                userPermissions.viewProductivity ||
+                userPermissions.viewCapacity) && (
+                <ManpowerOvertimeView
+                  canSync={
+                    currentUser.role === 'admin' ||
+                    Boolean(userPermissions.canUploadProductivity) ||
+                    Boolean(userPermissions.canSaveSnapshot)
+                  }
+                />
+              )}
+
             {activeTab === 'capacity' && (currentUser.role === 'admin' || userPermissions.viewCapacity) && (
               <PipeCapacityView
                 data={effectivePipeCapacities}
@@ -2847,6 +2356,13 @@ export default function Home() {
                     }
                   } catch {}
                 }}
+              />
+            )}
+
+            {activeComingSoonMeta && (
+              <ComingSoonView
+                meta={activeComingSoonMeta}
+                onNavigateTab={handleSelectTab}
               />
             )}
           </div>

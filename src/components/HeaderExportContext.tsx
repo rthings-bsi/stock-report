@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 
 export interface HeaderExportAction {
   label?: string;
@@ -10,25 +10,22 @@ export interface HeaderExportAction {
   onExport: () => void | Promise<void>;
 }
 
-interface HeaderExportContextValue {
-  exportAction: HeaderExportAction | null;
-  setExportAction: (action: HeaderExportAction | null) => void;
-}
-
-const HeaderExportContext = createContext<HeaderExportContextValue | null>(null);
+const HeaderExportValueContext = createContext<HeaderExportAction | null>(null);
+const HeaderExportSetterContext = createContext<React.Dispatch<React.SetStateAction<HeaderExportAction | null>> | null>(null);
 
 export const HeaderExportProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [exportAction, setExportAction] = useState<HeaderExportAction | null>(null);
   return (
-    <HeaderExportContext.Provider value={{ exportAction, setExportAction }}>
-      {children}
-    </HeaderExportContext.Provider>
+    <HeaderExportSetterContext.Provider value={setExportAction}>
+      <HeaderExportValueContext.Provider value={exportAction}>
+        {children}
+      </HeaderExportValueContext.Provider>
+    </HeaderExportSetterContext.Provider>
   );
 };
 
 export function useHeaderExportAction(): HeaderExportAction | null {
-  const ctx = useContext(HeaderExportContext);
-  return ctx?.exportAction ?? null;
+  return useContext(HeaderExportValueContext);
 }
 
 /**
@@ -36,7 +33,7 @@ export function useHeaderExportAction(): HeaderExportAction | null {
  * dan otomatis dibersihkan saat menu unmount.
  */
 export function useRegisterHeaderExport(action: HeaderExportAction | null) {
-  const ctx = useContext(HeaderExportContext);
+  const setExportAction = useContext(HeaderExportSetterContext);
   const onExportRef = useRef(action?.onExport);
   onExportRef.current = action?.onExport;
 
@@ -50,25 +47,26 @@ export function useRegisterHeaderExport(action: HeaderExportAction | null) {
   const disabled = action?.disabled;
   const loading = action?.loading;
 
-  useEffect(() => {
-    if (!ctx) return;
-    if (!enabled) {
-      ctx.setExportAction(null);
-      return;
-    }
-    ctx.setExportAction({
+  const memoizedAction = useMemo<HeaderExportAction | null>(() => {
+    if (!enabled) return null;
+    return {
       label,
       title,
       disabled,
       loading,
       onExport: stableOnExport,
-    });
-  }, [ctx, enabled, label, title, disabled, loading, stableOnExport]);
+    };
+  }, [enabled, label, title, disabled, loading, stableOnExport]);
 
   useEffect(() => {
-    if (!ctx) return;
+    if (!setExportAction) return;
+    setExportAction(memoizedAction);
+  }, [setExportAction, memoizedAction]);
+
+  useEffect(() => {
+    if (!setExportAction) return;
     return () => {
-      ctx.setExportAction(null);
+      setExportAction(null);
     };
-  }, [ctx]);
+  }, [setExportAction]);
 }
